@@ -1,6 +1,6 @@
 {
   "name": "magpie-pirten-no-images",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "type": "module",
   "description": "Replace image inputs with a text notice and write privacy-safe audit logs on pirten requests through Magpie.",

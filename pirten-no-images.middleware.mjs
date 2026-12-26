@@ -1,35 +1,18 @@
-import { appendFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
 // Magpie supplies a separate request body for each upstream attempt.
 const NOTICE = '该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（suoxie/GPT-6 Luna）为你读图并只接收子代理的回复报告。'
-const DEFAULT_LOG_FILE = join(dirname(fileURLToPath(import.meta.url)), 'pirten-no-images.log')
-const loggedBodies = new WeakSet()
-
-function logFile() {
-  const configured = typeof process !== 'undefined' ? process.env.PIRTEN_NO_IMAGES_LOG_FILE : undefined
-  if (typeof configured === 'string' && /^(?:0|false|off|none)$/i.test(configured.trim())) return null
-  return configured || DEFAULT_LOG_FILE
-}
-
-function writeLog(body, model, imageCount, result) {
-  if (!body || typeof body !== 'object' || loggedBodies.has(body)) return
-  loggedBodies.add(body)
-
-  const file = logFile()
-  if (!file) return
+function writeLog(ctx, model, imageCount, result) {
+  const state = ctx.state || (ctx.state = {})
+  if (state.pirtenNoImagesLogged) return
+  state.pirtenNoImagesLogged = true
   const record = {
     timestamp: new Date().toISOString(),
     model: typeof model === 'string' ? model : 'unknown',
     imageCount,
     result,
   }
-  try {
-    appendFileSync(file, `${JSON.stringify(record)}\n`, 'utf8')
-  } catch {
-    // Logging must never change request handling.
-  }
+  // Magpie's moejs middleware runtime has no Node APIs or filesystem access.
+  // console.log is captured in Magpie's log and is rate-limited by the host.
+  console.log(JSON.stringify(record))
 }
 
 function imageFile(file) {
@@ -61,7 +44,7 @@ function isImage(part) {
   }
 }
 
-function filter(body, protocol, model) {
+function filter(body, protocol, model, ctx) {
   // Magpie passes the client's format, even when it translates Chat to Responses.
   const responses = protocol === 'responses'
   let changed = false
@@ -154,16 +137,16 @@ function filter(body, protocol, model) {
   for (const key of ['messages', 'input', 'contents', 'system', 'systemInstruction', 'system_instruction', 'instructions']) {
     if (body[key] != null) body[key] = visit(body[key], 'user')
   }
-  writeLog(body, model, imageCount, imageCount ? 'replaced' : 'no-images')
+  writeLog(ctx, model, imageCount, imageCount ? 'replaced' : 'no-images')
   // Without an edit, Magpie can reuse the original request bytes.
   if (changed) return body
 }
 
 function apply(body, ctx, model) {
   try {
-    return filter(body, ctx.protocol, model)
+    return filter(body, ctx.protocol, model, ctx)
   } catch {
-    writeLog(body, model, 0, 'error')
+    writeLog(ctx, model, 0, 'error')
     if (typeof ctx.reject === 'function') return ctx.reject(400, NOTICE)
   }
 }

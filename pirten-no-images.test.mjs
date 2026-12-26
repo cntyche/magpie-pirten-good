@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
 import test from 'node:test'
-import { tmpdir } from 'node:os'
 
-const logFile = join(tmpdir(), `magpie-pirten-no-images-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.jsonl`)
-process.env.PIRTEN_NO_IMAGES_LOG_FILE = logFile
+const logs = []
+const originalLog = console.log
+console.log = value => logs.push(value)
 const { onProvider, onRequest } = await import('./pirten-no-images.middleware.mjs')
 
 const notice = '该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（suoxie/GPT-6 Luna）为你读图并只接收子代理的回复报告。'
@@ -14,7 +12,7 @@ const text = { type: 'text', text: notice }
 const inputText = { type: 'input_text', text: notice }
 const uri = 'data:image/png;base64,TU9DSw=='
 const img = { type: 'image_url', image_url: { url: uri, detail: 'high' } }
-const ctx = protocol => ({ protocol, provider: { id: 'pirten' }, reject: () => assert.fail('unexpected rejection') })
+const ctx = protocol => ({ protocol, provider: { id: 'pirten' }, state: {}, reject: () => assert.fail('unexpected rejection') })
 
 test('Chat：历史、多图、工具截图；保留文本、调用 ID 和流式设置，第二遍不会重复提示', () => {
   const keep = { type: 'text', text: '前文' }
@@ -127,28 +125,27 @@ test('Chat：独立 images 字段的内容不会随历史重发', () => {
 })
 
 test('日志：每个请求只记录一次隐私安全的字段并统计图片数量', () => {
-  const before = existsSync(logFile) ? statSync(logFile).size : 0
+  const before = logs.length
   const body = { model: 'pirten/log-test', messages: [{ role: 'user', content: [img, img] }] }
-  onRequest(body, ctx('chat'))
-  onProvider(body, ctx('chat'))
+  const requestContext = ctx('chat')
+  onRequest(body, requestContext)
+  onProvider(body, requestContext)
 
-  const lines = readFileSync(logFile, 'utf8').slice(before).trim().split('\n')
-  assert.equal(lines.length, 1)
-  const record = JSON.parse(lines[0])
+  assert.equal(logs.length - before, 1)
+  const record = JSON.parse(logs[before])
   assert.deepEqual(Object.keys(record), ['timestamp', 'model', 'imageCount', 'result'])
   assert.equal(record.model, 'pirten/log-test')
   assert.equal(record.imageCount, 2)
   assert.equal(record.result, 'replaced')
   assert.match(record.timestamp, /^\d{4}-\d{2}-\d{2}T/)
-  assert.equal(lines[0].includes('image_url'), false)
-  assert.equal(lines[0].includes('前文'), false)
+  assert.equal(logs[before].includes('image_url'), false)
+  assert.equal(logs[before].includes('前文'), false)
 
   const noImage = { model: 'pirten/log-test', messages: [{ role: 'user', content: '继续' }] }
   onRequest(noImage, ctx('chat'))
-  const next = readFileSync(logFile, 'utf8').slice(before).trim().split('\n')
-  assert.equal(next.length, 2)
-  assert.deepEqual(JSON.parse(next[1]), {
-    timestamp: JSON.parse(next[1]).timestamp,
+  assert.equal(logs.length - before, 2)
+  assert.deepEqual(JSON.parse(logs[before + 1]), {
+    timestamp: JSON.parse(logs[before + 1]).timestamp,
     model: 'pirten/log-test',
     imageCount: 0,
     result: 'no-images',
@@ -156,11 +153,13 @@ test('日志：每个请求只记录一次隐私安全的字段并统计图片�
 
   const separateImages = { model: 'pirten/log-test-separate', messages: [{ role: 'user', content: '预览', images: ['one', 'two', 'three'] }] }
   onRequest(separateImages, ctx('chat'))
-  const last = readFileSync(logFile, 'utf8').trim().split('\n').at(-1)
+  const last = logs.at(-1)
   assert.deepEqual(JSON.parse(last), {
     timestamp: JSON.parse(last).timestamp,
     model: 'pirten/log-test-separate',
     imageCount: 3,
     result: 'replaced',
   })
+
+  console.log = originalLog
 })
