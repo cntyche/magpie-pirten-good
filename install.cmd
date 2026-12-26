@@ -1,8 +1,8 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul
-set "source=%~dp0pirten-no-images.middleware.mjs"
-if not exist "%source%" (
+set "files=package.json pirten-good.middleware.mjs pirten-good.hooks.mjs turns.mjs"
+for %%F in (%files%) do if not exist "%~dp0%%F" (
   echo 请先完整解压 ZIP，再运行 install.cmd。
   goto failed
 )
@@ -22,14 +22,24 @@ if not defined config (
   goto failed
 )
 set "dir=%config%\local-plugins"
-set "dest=%dir%\pirten-no-images.middleware.mjs"
-if not exist "%dir%\" mkdir "%dir%"
-if not exist "%dir%\" goto failed
-if /i not "%source%"=="%dest%" copy /b /y "%source%" "%dest%" >nul
-if errorlevel 1 goto failed
+set "dest=%dir%\pirten-good"
+if not exist "%dest%\" mkdir "%dest%"
+if not exist "%dest%\" goto failed
+if /i not "%~dp0"=="%dest%\" for %%F in (%files%) do (
+  copy /b /y "%~dp0%%F" "%dest%\%%F" >nul
+  if errorlevel 1 goto failed
+)
 "%MAGPIE_BIN%" plugin add "%dest%"
 if errorlevel 1 goto failed
-echo 安装完成。请确认上方显示 onRequest 和 onProvider。
+set "legacy=%dir%\pirten-no-images.middleware.mjs"
+if exist "%legacy%" (
+  "%MAGPIE_BIN%" plugin list | findstr /i /l /c:"pirten-no-images.middleware.mjs" >nul
+  if not errorlevel 1 (
+    "%MAGPIE_BIN%" plugin off "%legacy%"
+    if errorlevel 1 goto failed
+  )
+)
+echo pirten good 安装完成。请确认请求钩子和中间件 onRequest、onProvider 均已加载。
 if /i not "%~1"=="--no-pause" pause
 exit /b 0
 

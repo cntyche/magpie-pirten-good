@@ -1,13 +1,16 @@
 {
-  "name": "magpie-pirten-no-images",
-  "version": "1.1.1",
+  "name": "pirten-good",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Replace image inputs with a text notice and write privacy-safe audit logs on pirten requests through Magpie.",
+  "description": "pirten good: Magpie session limits, handoff reminders and image filtering for pirten.",
   "scripts": {
-    "test": "node --test pirten-no-images.test.mjs"
+    "test": "node --test pirten-good.test.mjs turns.test.mjs",
+    "test:sessions": "bun sessions.bun.mjs"
   },
   "magpie": {
-    "middleware": "./pirten-no-images.middleware.mjs"
+    "name": "pirten good",
+    "hooks": "./pirten-good.hooks.mjs",
+    "middleware": "./pirten-good.middleware.mjs"
   }
 }

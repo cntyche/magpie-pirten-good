@@ -1,19 +1,38 @@
-# Magpie：禁止向 pirten 发送图片
+# pirten good
 
-`pirten-no-images.middleware.mjs` 是一个独立的 Magpie 网关中间件，无依赖。针对 `pirten` 提供商的所有模型，每张图片替换为：
+Magpie 网关插件。为 `pirten` 的所有模型限制单个会话的请求轮数，提醒模型交接，并在发送前把每张图片替换为：
 
 > 该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（suoxie/GPT-6 Luna）为你读图并只接收子代理的回复报告。
 
+## 90 轮工作，5 轮交接
+
+直接指定 `pirten/…` 时，每次客户端向模型发起推理请求算一轮。工具结果回传后再次请求模型也算一轮；同一次请求中的并行工具、流式分片和 Magpie 内部重试不重复计数。客户端重新提交的请求单独计数，即使之前一次失败。切换同一供应商的模型共用额度。
+
+1. **第 1–90 次**正常处理图片，不添加交接指令。
+2. **第 91 次**保留原请求和已有系统指令，向模型追加以下原文。模型有机会直接写出交接提示词，客户端看到的是模型的回复。
+
+   > 当前会话已经触顶轮次极限，请结束工作并在5轮次请求内返回给下一个会话的工作交接提示词
+
+3. **第 92–95 次**分别提醒剩余 4、3、2、1 次（含本次）。最后一次要求立即交接。是否按时生成交接内容由模型决定。
+4. **第 96 次起**，网关返回 HTTP 403，提示开启新会话，不再向上游发送该请求。新会话使用新的会话 ID。
+
+### 计数依据和限制
+
+- 异步请求钩子在路由前读取 Magpie 的 `ctx.session`，缺失时尝试 Responses `conversation` 或 `metadata.session_id`。客户端可使用 `X-Magpie-Session` 稳定标识每个会话。不同客户端、网关密钥 ID 和会话 ID 分开计数。首次遇到已有历史的会话时，用可见的模型回复数估算起点；此前使用其他供应商生成的历史也可能计入。之后按请求累加，上下文压缩或网关重启不会重置计数。
+- 计数保存在网关机器的 `$XDG_CACHE_HOME/magpie/pirten-good/turns.sqlite`，没有设置该变量时使用 `~/.cache/magpie/pirten-good/turns.sqlite`。数据库只存会话标识组合的 SHA-256 摘要和轮次，轮次最高记为 96。各网关独立计数。插件不保存会话原文、图片或密钥。
+- 没有会话标识、异步钩子不可用或缓存不可写时，只按当前请求中的可见回复估算，匿名请求不共用计数。历史被截断、只发增量或混用多个供应商时，估算可能不准。
+- 通过路由组、别名或回退才选中 `pirten` 时，`onProvider` 会按可见历史给模型交接提醒并过滤图片。Magpie 在这个阶段不允许拒绝请求。**需要强制执行上限时，请直接指定 `pirten/…` 并提供稳定的会话 ID。**
+
 ## 安装和更新
 
-1. 在目标电脑安装 Magpie，需要支持 `onRequest` 和 `onProvider` 两个网关中间件钩子。实测版本为 0.1.7747。使用 Magpie 的客户端须把请求发给这台电脑的网关；共用一个远端网关时，在网关所在的机器上安装即可。
-2. 从仓库的 **Releases** 下载 `magpie-pirten-no-images-v1.1.1.zip`，完整解压，或直接使用仓库副本。安装不需要 Node.js、npm、Git、管理员权限或任何模型密钥。
-3. **Windows**：双击 `install.cmd`。**macOS / Linux**：在解压后的目录里运行 `sh install.sh`。如果使用非标准安装位置，可以将环境变量 `MAGPIE_BIN` 设为 Magpie 命令行程序的完整路径（Windows 优先选 `magpie.com`）。
-4. 在 Magpie「插件 → 已安装」或 `magpie plugin list` 里确认 `pirten-no-images.middleware.mjs` 为 `on`，且列出 `onRequest, onProvider`。缺少钩子时请先升级 Magpie。这里也可以随时停用插件。
+1. 在网关所在的机器上安装支持异步请求钩子与中间件的 Magpie，实测版本 0.1.7747。首次加载异步钩子时，Magpie 会按需下载 Bun。安装无需另装 Node.js、npm 或 Git。
+2. 从仓库的 **Releases** 下载 `pirten-good-v2.0.0.zip` 并完整解压，或使用仓库副本。
+3. **Windows**：双击 `install.cmd`。**macOS / Linux**：在解压后的目录里运行 `sh install.sh`。自定义安装位置可设置 `MAGPIE_BIN` 指向 Magpie 命令行程序（Windows 优先选 `magpie.com`）。
+4. 在 Magpie「插件 → 已安装」或 `magpie plugin list` 确认 `pirten good`（命令行路径末尾为 `pirten-good`）处于 `on`，同时列出 `async gateway hook  onRequest` 和 `gateway middleware  onRequest, onProvider`。
 
-安装脚本从 `magpie data` 获取配置目录，只复制插件文件到该目录下的 `local-plugins/`，再调用 `magpie plugin add`。安装后可以移动解压目录。更新时在新版本目录中再次运行脚本，会更新同一文件。若修改过安装版，更新前请自行保留副本。
+脚本通过 `magpie data` 找到配置目录，复制 `package.json`、`pirten-good.hooks.mjs`、`pirten-good.middleware.mjs` 和 `turns.mjs` 到 `local-plugins/pirten-good/`，注册整个目录。更新时再次运行安装脚本。旧版默认路径 `local-plugins/pirten-no-images.middleware.mjs` 会停用并保留；如果以前手动注册了其他路径的副本，请在 Magpie 中停用它。
 
-也可以手动安装：将 `pirten-no-images.middleware.mjs` 放在固定位置，执行 `magpie plugin add "<文件的绝对路径>"`。手动安装后请保留该文件，避免重复注册不同路径下的副本。
+手动安装也请用 `magpie plugin add "<插件目录的绝对路径>"` 注册整个目录，并保留目录。单独注册一个 `.mjs` 文件无法完整加载插件。
 
 ## 适用范围
 
@@ -23,9 +42,9 @@
 - `onProvider` 按实际提供商 ID 匹配路由组、别名及回退到 `pirten` 的请求。路由组的替换只影响该次尝试。单独发往 `suoxie` 等其他提供商的请求保持原样。
 - 覆盖 Chat Completions、Responses、Anthropic Messages 和 Gemini 的图片内容块、历史图片、工具结果及常见的 Base64 图片数据 URI。普通文字中的文件路径和网页链接会保留。仅接受截图的 Responses 电脑操作，其调用与截图结果会一起替换成一条文字消息。
 - 插件在本机网关处理请求，不改会话存档、不阻止本地工具打开文件、不调用其他模型，也不记录图片或对话正文。子代理是否运行由客户端和模型决定；需要时可选 `suoxie/gpt-6-luna`，并提供它能访问的图片路径。
-- v1.1.1 会向 Magpie 自带日志输出一行 JSON，每个目标请求只记录一次，只包含 `timestamp`、`model`、`imageCount` 和 `result`。`result` 为 `replaced`、`no-images` 或 `error`。日志由 Magpie 捕获和限流，不写入图片、对话正文或独立日志文件。中间件运行时不提供 Node API、文件系统、环境变量或网络访问，因此不能通过插件改变日志路径；需要关闭时请在 Magpie 中停用插件或过滤 `plugin:` 日志。
+- Magpie 自带日志中，每个目标请求只记录一次 `timestamp`、`model`、`imageCount` 和 `result`。`result` 为 `replaced`、`no-images`、`error` 或 `limit-reached`。达到上限时直接拒绝，未扫描图片，`imageCount` 记为 0。日志由 Magpie 捕获和限流，不含会话 ID、图片或对话正文。
 - 仅覆盖经过此 Magpie 实例中间件的会话请求。直连上游、Magpie 自行发起的内部请求，以及藏在任意工具参数或普通文本中无法识别的二进制数据不在覆盖范围。按 [Magpie 插件文档](https://usemagpie.ai/docs/plugins)，中间件未加载、超时或异常时，网关可能放行原请求。
 
 ## 开发测试（可选）
 
-开发者可在本目录用 Node.js 20+ 执行 `node --test pirten-no-images.test.mjs`。测试只使用模拟字段，不需要令牌，也不会访问任何模型。测试会用模拟的 `console.log` 检查日志字段。
+用 Node.js 20+ 执行 `npm test` 验证图片替换、日志、协议和交接边界；用 Bun 执行 `bun sessions.bun.mjs` 在独立临时目录验证 SQLite 计数、并发、会话隔离和历史压缩。测试均使用模拟数据，不需要令牌或真实模型。

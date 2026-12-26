@@ -4,7 +4,7 @@ import test from 'node:test'
 const logs = []
 const originalLog = console.log
 console.log = value => logs.push(value)
-const { onProvider, onRequest } = await import('./pirten-no-images.middleware.mjs')
+const { onProvider, onRequest } = await import('./pirten-good.middleware.mjs')
 
 const notice = '该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（suoxie/GPT-6 Luna）为你读图并只接收子代理的回复报告。'
 const model = 'pirten/gpt-6.3-astra'

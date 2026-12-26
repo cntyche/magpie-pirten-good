@@ -1,9 +1,10 @@
-// Magpie supplies a separate request body for each upstream attempt.
+import { addReminder, CLOSED, directModel, historyTurn, LAST_TURN, reminder, TURN_FIELD } from './turns.mjs'
+
 const NOTICE = '该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（suoxie/GPT-6 Luna）为你读图并只接收子代理的回复报告。'
 function writeLog(ctx, model, imageCount, result) {
   const state = ctx.state || (ctx.state = {})
-  if (state.pirtenNoImagesLogged) return
-  state.pirtenNoImagesLogged = true
+  if (state.pirtenGoodLogged) return
+  state.pirtenGoodLogged = true
   const record = {
     timestamp: new Date().toISOString(),
     model: typeof model === 'string' ? model : 'unknown',
@@ -44,10 +45,9 @@ function isImage(part) {
   }
 }
 
-function filter(body, protocol, model, ctx) {
+function filter(body, protocol, model, ctx, changed) {
   // Magpie passes the client's format, even when it translates Chat to Responses.
   const responses = protocol === 'responses'
-  let changed = false
   let imageCount = 0
 
   function textPart(role) {
@@ -142,9 +142,11 @@ function filter(body, protocol, model, ctx) {
   if (changed) return body
 }
 
-function apply(body, ctx, model) {
+function apply(body, ctx, model, turn, changed = false) {
   try {
-    return filter(body, ctx.protocol, model, ctx)
+    const text = reminder(turn)
+    if (text) addReminder(body, ctx.protocol, text)
+    return filter(body, ctx.protocol, model, ctx, changed || !!text)
   } catch {
     writeLog(ctx, model, 0, 'error')
     if (typeof ctx.reject === 'function') return ctx.reject(400, NOTICE)
@@ -154,15 +156,28 @@ function apply(body, ctx, model) {
 // Direct requests must be cleaned before Magpie checks vision capabilities,
 // masks images or tries to have another model describe them.
 export function onRequest(body, ctx) {
-  const model = body.model || ctx.model
-  if (typeof model !== 'string' || !model.startsWith('pirten/')) return
-  return apply(body, ctx, model)
+  const model = directModel(body, ctx)
+  if (!model) return
+  const reserved = body[TURN_FIELD]
+  const marked = Object.prototype.hasOwnProperty.call(body, TURN_FIELD)
+  if (marked) delete body[TURN_FIELD]
+  const turn = Number.isSafeInteger(reserved) && reserved > 0 ? reserved : historyTurn(body, ctx.protocol)
+  if (turn > LAST_TURN) {
+    writeLog(ctx, model, 0, 'limit-reached')
+    return ctx.reject(403, CLOSED)
+  }
+  const state = ctx.state || (ctx.state = {})
+  state.pirtenGoodDirect = true
+  return apply(body, ctx, model, turn, marked)
 }
 
 // A group, alias or fallback may only resolve to pirten at this point.
 export function onProvider(body, ctx) {
   if (ctx.provider?.id === 'pirten') {
     const model = ctx.model || body.model || ctx.provider.model
-    return apply(body, ctx, model)
+    // Magpie does not permit rejection once routing has selected a provider.
+    // Each attempt starts with the onRequest body; never append its notice twice.
+    const turn = ctx.state?.pirtenGoodDirect ? 0 : historyTurn(body, ctx.protocol)
+    return apply(body, ctx, model, turn)
   }
 }
