@@ -1,9 +1,12 @@
 {
   "name": "magpie-pirten-no-images",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "Replace image inputs with a text notice on pirten requests through Magpie.",
+  "description": "Replace image inputs with a text notice and write privacy-safe audit logs on pirten requests through Magpie.",
+  "scripts": {
+    "test": "node --test pirten-no-images.test.mjs"
+  },
   "magpie": {
     "middleware": "./pirten-no-images.middleware.mjs"
   }

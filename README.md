@@ -7,7 +7,7 @@
 ## 安装和更新
 
 1. 在目标电脑安装 Magpie，需要支持 `onRequest` 和 `onProvider` 两个网关中间件钩子。实测版本为 0.1.7747。使用 Magpie 的客户端须把请求发给这台电脑的网关；共用一个远端网关时，在网关所在的机器上安装即可。
-2. 从仓库的 **Releases** 下载 `magpie-pirten-no-images-v1.0.0.zip`，完整解压，或直接使用仓库副本。安装不需要 Node.js、npm、Git、管理员权限或任何模型密钥。
+2. 从仓库的 **Releases** 下载 `magpie-pirten-no-images-v1.1.0.zip`，完整解压，或直接使用仓库副本。安装不需要 Node.js、npm、Git、管理员权限或任何模型密钥。
 3. **Windows**：双击 `install.cmd`。**macOS / Linux**：在解压后的目录里运行 `sh install.sh`。如果使用非标准安装位置，可以将环境变量 `MAGPIE_BIN` 设为 Magpie 命令行程序的完整路径（Windows 优先选 `magpie.com`）。
 4. 在 Magpie「插件 → 已安装」或 `magpie plugin list` 里确认 `pirten-no-images.middleware.mjs` 为 `on`，且列出 `onRequest, onProvider`。缺少钩子时请先升级 Magpie。这里也可以随时停用插件。
 
@@ -22,9 +22,10 @@
 - `onRequest` 提前处理显式请求 `pirten/…`，避免图片触发 Magpie 的识图或脱敏预处理。这类请求之后若被重试到备用提供商，备用端收到的也是替换后的文字。
 - `onProvider` 按实际提供商 ID 匹配路由组、别名及回退到 `pirten` 的请求。路由组的替换只影响该次尝试。单独发往 `suoxie` 等其他提供商的请求保持原样。
 - 覆盖 Chat Completions、Responses、Anthropic Messages 和 Gemini 的图片内容块、历史图片、工具结果及常见的 Base64 图片数据 URI。普通文字中的文件路径和网页链接会保留。仅接受截图的 Responses 电脑操作，其调用与截图结果会一起替换成一条文字消息。
-- 插件在本机网关处理请求，不改会话存档、不阻止本地工具打开文件、不调用其他模型，也不记录消息。子代理是否运行由客户端和模型决定；需要时可选 `suoxie/gpt-6-luna`，并提供它能访问的图片路径。
+- 插件在本机网关处理请求，不改会话存档、不阻止本地工具打开文件、不调用其他模型，也不记录图片或对话正文。子代理是否运行由客户端和模型决定；需要时可选 `suoxie/gpt-6-luna`，并提供它能访问的图片路径。
+- v1.1.0 会在插件同目录写入 `pirten-no-images.log`，每个目标请求一行 JSON，只包含 `timestamp`、`model`、`imageCount` 和 `result`。`result` 为 `replaced`、`no-images` 或 `error`。日志写入失败不会放行图片，也不会让请求失败。设置 `PIRTEN_NO_IMAGES_LOG_FILE=off` 可关闭日志，设置为其他路径可改变日志位置；日志文件不会包含在分发安装包中，也不会由插件上传。
 - 仅覆盖经过此 Magpie 实例中间件的会话请求。直连上游、Magpie 自行发起的内部请求，以及藏在任意工具参数或普通文本中无法识别的二进制数据不在覆盖范围。按 [Magpie 插件文档](https://usemagpie.ai/docs/plugins)，中间件未加载、超时或异常时，网关可能放行原请求。
 
 ## 开发测试（可选）
 
-开发者可在本目录用 Node.js 20+ 执行 `node --test pirten-no-images.test.mjs`。测试只使用模拟字段，不需要令牌，也不会访问任何模型。
+开发者可在本目录用 Node.js 20+ 执行 `node --test pirten-no-images.test.mjs`。测试只使用模拟字段，不需要令牌，也不会访问任何模型。测试会在系统临时目录写入隔离的日志文件。

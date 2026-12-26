@@ -1,5 +1,36 @@
+import { appendFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 // Magpie supplies a separate request body for each upstream attempt.
 const NOTICE = '该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（suoxie/GPT-6 Luna）为你读图并只接收子代理的回复报告。'
+const DEFAULT_LOG_FILE = join(dirname(fileURLToPath(import.meta.url)), 'pirten-no-images.log')
+const loggedBodies = new WeakSet()
+
+function logFile() {
+  const configured = typeof process !== 'undefined' ? process.env.PIRTEN_NO_IMAGES_LOG_FILE : undefined
+  if (typeof configured === 'string' && /^(?:0|false|off|none)$/i.test(configured.trim())) return null
+  return configured || DEFAULT_LOG_FILE
+}
+
+function writeLog(body, model, imageCount, result) {
+  if (!body || typeof body !== 'object' || loggedBodies.has(body)) return
+  loggedBodies.add(body)
+
+  const file = logFile()
+  if (!file) return
+  const record = {
+    timestamp: new Date().toISOString(),
+    model: typeof model === 'string' ? model : 'unknown',
+    imageCount,
+    result,
+  }
+  try {
+    appendFileSync(file, `${JSON.stringify(record)}\n`, 'utf8')
+  } catch {
+    // Logging must never change request handling.
+  }
+}
 
 function imageFile(file) {
   if (!file || typeof file !== 'object') return false
@@ -30,13 +61,15 @@ function isImage(part) {
   }
 }
 
-function filter(body, protocol) {
+function filter(body, protocol, model) {
   // Magpie passes the client's format, even when it translates Chat to Responses.
   const responses = protocol === 'responses'
   let changed = false
+  let imageCount = 0
 
   function textPart(role) {
     changed = true
+    imageCount++
     if (protocol === 'gemini') return { text: NOTICE }
     const type = responses ? (role === 'assistant' ? 'output_text' : 'input_text') : 'text'
     return { type, text: NOTICE }
@@ -45,7 +78,10 @@ function filter(body, protocol) {
   function cleanText(text) {
     if (typeof text !== 'string' || !/data:image\//i.test(text)) return text
     // Some tools embed a data URI in Markdown or a serialized result.
-    const result = text.replace(/data:image\/[\w.+-]+(?:;charset=[\w.-]+)?;base64,[a-z0-9+/_=-]+/gi, NOTICE)
+    const result = text.replace(/data:image\/[\w.+-]+(?:;charset=[\w.-]+)?;base64,[a-z0-9+/_=-]+/gi, () => {
+      imageCount++
+      return NOTICE
+    })
     if (result !== text) changed = true
     return result
   }
@@ -73,6 +109,7 @@ function filter(body, protocol) {
       if (Array.isArray(part.content)) {
         for (let i = 0; i < count; i++) part.content.push(textPart(speaker))
       } else {
+        imageCount += count
         part.content = [part.content, ...Array(count).fill(NOTICE)].filter(Boolean).join('\n')
       }
       changed = true
@@ -87,7 +124,9 @@ function filter(body, protocol) {
     if (fn?.response != null) fn.response = visit(fn.response, speaker)
     if (Array.isArray(fn?.parts) && fn.parts.some(isImage)) {
       const keep = fn.parts.filter(p => !isImage(p))
-      const notices = Array(fn.parts.length - keep.length).fill(NOTICE)
+      const removed = fn.parts.length - keep.length
+      const notices = Array(removed).fill(NOTICE)
+      imageCount += removed
       if (keep.length) fn.parts = keep
       else delete fn.parts
       fn.response = { ...fn.response, imageNotices: notices }
@@ -115,8 +154,18 @@ function filter(body, protocol) {
   for (const key of ['messages', 'input', 'contents', 'system', 'systemInstruction', 'system_instruction', 'instructions']) {
     if (body[key] != null) body[key] = visit(body[key], 'user')
   }
+  writeLog(body, model, imageCount, imageCount ? 'replaced' : 'no-images')
   // Without an edit, Magpie can reuse the original request bytes.
   if (changed) return body
+}
+
+function apply(body, ctx, model) {
+  try {
+    return filter(body, ctx.protocol, model)
+  } catch {
+    writeLog(body, model, 0, 'error')
+    if (typeof ctx.reject === 'function') return ctx.reject(400, NOTICE)
+  }
 }
 
 // Direct requests must be cleaned before Magpie checks vision capabilities,
@@ -124,14 +173,13 @@ function filter(body, protocol) {
 export function onRequest(body, ctx) {
   const model = body.model || ctx.model
   if (typeof model !== 'string' || !model.startsWith('pirten/')) return
-  try {
-    return filter(body, ctx.protocol)
-  } catch {
-    return ctx.reject(400, NOTICE)
-  }
+  return apply(body, ctx, model)
 }
 
 // A group, alias or fallback may only resolve to pirten at this point.
 export function onProvider(body, ctx) {
-  if (ctx.provider?.id === 'pirten') return filter(body, ctx.protocol)
+  if (ctx.provider?.id === 'pirten') {
+    const model = ctx.model || body.model || ctx.provider.model
+    return apply(body, ctx, model)
+  }
 }
