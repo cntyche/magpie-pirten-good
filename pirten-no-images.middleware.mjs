@@ -1,0 +1,137 @@
+// Magpie supplies a separate request body for each upstream attempt.
+const NOTICE = '该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（suoxie/GPT-6 Luna）为你读图并只接收子代理的回复报告。'
+
+function imageFile(file) {
+  if (!file || typeof file !== 'object') return false
+  const mime = file.mimeType || file.mime_type || file.media_type || file.mediaType || file.mime
+  if (typeof mime === 'string' && /^image\//i.test(mime)) return true
+  const data = file.file_data || file.data || file.url || file.file_url || file.fileUri || file.file_uri
+  if (typeof data === 'string' && /^data:image\//i.test(data)) return true
+  const name = file.filename || file.fileName || file.file_url || file.fileUri || file.file_uri || file.url
+  return typeof name === 'string' && /\.(?:png|jpe?g|webp|gif|bmp|tiff?|avif|heic|heif|svg|ico)(?:[?#].*)?$/i.test(name)
+}
+
+function isImage(part) {
+  if (!part || typeof part !== 'object') return false
+  switch (part.type) {
+    case 'image':
+    case 'image_url':
+    case 'image_file':
+    case 'input_image':
+    case 'output_image':
+    case 'computer_screenshot':
+      return true
+    case 'file':
+    case 'input_file':
+    case 'document':
+      return imageFile(part) || imageFile(part.file) || imageFile(part.source)
+    default:
+      return part.image_url != null || imageFile(part.inlineData || part.inline_data || part.fileData || part.file_data)
+  }
+}
+
+function filter(body, protocol) {
+  // Magpie passes the client's format, even when it translates Chat to Responses.
+  const responses = protocol === 'responses'
+  let changed = false
+
+  function textPart(role) {
+    changed = true
+    if (protocol === 'gemini') return { text: NOTICE }
+    const type = responses ? (role === 'assistant' ? 'output_text' : 'input_text') : 'text'
+    return { type, text: NOTICE }
+  }
+
+  function cleanText(text) {
+    if (typeof text !== 'string' || !/data:image\//i.test(text)) return text
+    // Some tools embed a data URI in Markdown or a serialized result.
+    const result = text.replace(/data:image\/[\w.+-]+(?:;charset=[\w.-]+)?;base64,[a-z0-9+/_=-]+/gi, NOTICE)
+    if (result !== text) changed = true
+    return result
+  }
+
+  function visit(part, role) {
+    if (typeof part === 'string') return cleanText(part)
+    if (!part || typeof part !== 'object') return part
+    if (Array.isArray(part)) {
+      for (let i = 0; i < part.length; i++) part[i] = visit(part[i], role)
+      return part
+    }
+    if (isImage(part)) return textPart(role)
+
+    // Walk message and result content only. Tool schemas and call arguments
+    // can themselves describe images, and must stay intact.
+    const speaker = part.role || role
+    if (typeof part.text === 'string') part.text = cleanText(part.text)
+    if (part.content != null) part.content = visit(part.content, speaker)
+    if (part.parts != null) part.parts = visit(part.parts, speaker)
+    if (part.output != null) part.output = visit(part.output, speaker)
+    // Some Chat clients keep images in a separate array on the message.
+    if (part.role && Array.isArray(part.images) && part.images.length) {
+      const count = part.images.length
+      delete part.images
+      if (Array.isArray(part.content)) {
+        for (let i = 0; i < count; i++) part.content.push(textPart(speaker))
+      } else {
+        part.content = [part.content, ...Array(count).fill(NOTICE)].filter(Boolean).join('\n')
+      }
+      changed = true
+    }
+    if (part.type === 'document' && part.source?.content) {
+      part.source.content = visit(part.source.content, speaker)
+    }
+
+    // Gemini functionResponse.parts permits files only. Move the notice
+    // into the JSON result so the function response remains valid.
+    const fn = part.functionResponse || part.function_response
+    if (fn?.response != null) fn.response = visit(fn.response, speaker)
+    if (Array.isArray(fn?.parts) && fn.parts.some(isImage)) {
+      const keep = fn.parts.filter(p => !isImage(p))
+      const notices = Array(fn.parts.length - keep.length).fill(NOTICE)
+      if (keep.length) fn.parts = keep
+      else delete fn.parts
+      fn.response = { ...fn.response, imageNotices: notices }
+      changed = true
+    }
+    return part
+  }
+
+  if (responses && Array.isArray(body.input)) {
+    // A computer_call_output only accepts a screenshot. Represent the pair
+    // as one text message instead of leaving a tool call without an output.
+    const screenshots = new Set(body.input
+      .filter(item => item?.type === 'computer_call_output' && isImage(item.output))
+      .map(item => item.call_id))
+    body.input = body.input.filter(item => item?.type !== 'computer_call' || !screenshots.has(item.call_id))
+    for (let i = 0; i < body.input.length; i++) {
+      const item = body.input[i]
+      if (isImage(item) || (item?.type === 'computer_call_output' && isImage(item.output)) ||
+          (item?.type === 'image_generation_call' && item.result)) {
+        body.input[i] = { role: 'user', content: [textPart('user')] }
+      }
+    }
+  }
+
+  for (const key of ['messages', 'input', 'contents', 'system', 'systemInstruction', 'system_instruction', 'instructions']) {
+    if (body[key] != null) body[key] = visit(body[key], 'user')
+  }
+  // Without an edit, Magpie can reuse the original request bytes.
+  if (changed) return body
+}
+
+// Direct requests must be cleaned before Magpie checks vision capabilities,
+// masks images or tries to have another model describe them.
+export function onRequest(body, ctx) {
+  const model = body.model || ctx.model
+  if (typeof model !== 'string' || !model.startsWith('pirten/')) return
+  try {
+    return filter(body, ctx.protocol)
+  } catch {
+    return ctx.reject(400, NOTICE)
+  }
+}
+
+// A group, alias or fallback may only resolve to pirten at this point.
+export function onProvider(body, ctx) {
+  if (ctx.provider?.id === 'pirten') return filter(body, ctx.protocol)
+}

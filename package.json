@@ -1,0 +1,10 @@
+{
+  "name": "magpie-pirten-no-images",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Replace image inputs with a text notice on pirten requests through Magpie.",
+  "magpie": {
+    "middleware": "./pirten-no-images.middleware.mjs"
+  }
+}
