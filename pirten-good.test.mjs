@@ -140,32 +140,27 @@ test('网络搜索等文本里的示例 Authorization 头替换为占位符，�
   assert.deepEqual(again, out)
 })
 
-test('认证头覆盖引号、大小写和变量形式；真实密钥格式与已有占位符留给 Magpie', () => {
+test('认证头覆盖引号、大小写、真实密钥和变量形式并全部替换', () => {
   const replace = [
     ['{"Authorization": "Bearer sk-••••"}', '{"Authorization": "Bearer [已脱敏]"}'],
     ["headers = {'authorization': 'bearer your_token_here'}", "headers = {'authorization': 'bearer [已脱敏]'}"],
     ['Authorization:Bearer $API_KEY', 'Authorization:Bearer [已脱敏]'],
     ['Proxy-Authorization: Bearer %s', 'Proxy-Authorization: Bearer [已脱敏]'],
     ['Authorization: Bearer abc', 'Authorization: Bearer [已脱敏]'],
+    ['Authorization: Bearer sk-1234567890abcdefghij', 'Authorization: Bearer [已脱敏]'],
+    ['Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature123', 'Authorization: Bearer [已脱敏]'],
+    ['Authorization: Bearer ghp_1234567890abcdef1234567890abcdef1234', 'Authorization: Bearer [已脱敏]'],
+    ['Authorization: Bearer {{API_KEY_abcd1234}}', 'Authorization: Bearer [已脱敏]'],
+    ['Authorization: Bearer <redacted>', 'Authorization: Bearer [已脱敏]'],
+    ['Authorization: Bearer [REDACTED]', 'Authorization: Bearer [已脱敏]'],
   ]
   for (const [input, expected] of replace) {
     const body = { model, messages: [{ role: 'user', content: input }] }
     assert.equal(onRequest(body, ctx('chat')).messages[0].content, expected)
   }
-  const keep = [
-    'Authorization: Bearer sk-1234567890abcdefghij',
-    'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature123',
-    'Authorization: Bearer ghp_1234567890abcdef1234567890abcdef1234',
-    'Authorization: Bearer {{API_KEY_abcd1234}}',
-    'Authorization: Bearer [已脱敏]',
-    'Authorization: Bearer <redacted>',
-    'Authorization: Bearer [REDACTED]',
-  ]
-  for (const input of keep) {
-    const body = { model, messages: [{ role: 'user', content: input }] }
-    assert.equal(onRequest(body, ctx('chat')), undefined)
-    assert.equal(body.messages[0].content, input)
-  }
+  const alreadyRedacted = { model, messages: [{ role: 'user', content: 'Authorization: Bearer [已脱敏]' }] }
+  assert.equal(onRequest(alreadyRedacted, ctx('chat')), undefined)
+  assert.equal(alreadyRedacted.messages[0].content, 'Authorization: Bearer [已脱敏]')
 })
 
 test('四种协议都替换认证头，签名和加密推理块原样保留', () => {

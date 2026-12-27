@@ -1,9 +1,9 @@
 {
   "name": "pirten-good",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "private": true,
   "type": "module",
-  "description": "pirten good: Magpie session limits, handoff reminders, image filtering and Authorization header sanitization for pirten.",
+  "description": "pirten good: Magpie session limits, handoff reminders, image filtering and credential-safe text sanitization for pirten.",
   "scripts": {
     "test": "node --test pirten-good.test.mjs turns.test.mjs",
     "test:sessions": "bun sessions.bun.mjs"

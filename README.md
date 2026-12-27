@@ -29,16 +29,15 @@ pirten 会拦截含疑似真实密钥/私钥/凭据的请求，也会拦截包�
 
 插件在把请求发给 `pirten` 前扫描请求体里的文本（消息、工具结果、系统提示、工具定义等，跳过签名或加密的推理块）：
 
-- `Authorization: Bearer <令牌>`（也覆盖 `Proxy-Authorization`、大小写、JSON/YAML/curl 引号形式）中的令牌若是 `[已脱敏]`、`{{…}}`、`[…]`、`<…>` 这类占位符，保持原样。
-- 令牌若是 Magpie 脱敏规则能识别的真实密钥格式（足够长的 `sk-…`、JWT、`ghp_…` 等），保持原样，交给 Magpie 脱敏并在回复里还原。
-- 其他令牌（如 `sk-••••`、`sk-...`、`your_token_here`、`${API_KEY}`、`$TOKEN`、短词）替换为 `[已脱敏]`。模型看到的是占位符，请求不再触发 pirten 的认证头或凭据拦截。
+- `Authorization: Bearer <令牌>` 和 `Proxy-Authorization: Bearer <令牌>`（覆盖大小写、JSON/YAML/curl 引号形式）中的值统一替换为 `[已脱敏]`，包括看似真实密钥、变量和已有占位符。
+- 模型看到的是 `[已脱敏]`。这避免认证头示例和密钥文本触发 pirten 的认证头或凭据拦截。签名或加密的推理块保持原样。
 
-这不会关闭 Magpie 的脱敏：真实密钥格式在中间件之后仍由 Magpie 替换为 `{{API_KEY_…}}` 等占位符并在回复里还原。若在 Magpie 中关闭了脱敏，保持原样的真实密钥仍会被 pirten 拦截（不会放行）。`[已脱敏]` 是普通文本，不参与 Magpie 的还原，模型看到的和被替换的令牌就是它；如果任务依赖这些被替换的弱令牌/变量原名，需要留意。
+认证头文本中的值会被替换为普通文本 `[已脱敏]`，不会由 Magpie 还原。如果任务需要真实密钥，应通过客户端或提供商的认证配置提供，避免把密钥放进模型可见的文本。
 
 ## 安装和更新
 
 1. 在网关所在的机器上安装支持异步请求钩子与中间件的 Magpie，实测版本 0.1.7747。首次加载异步钩子时，Magpie 会按需下载 Bun。安装无需另装 Node.js、npm 或 Git。
-2. 从仓库的 **Releases** 下载 `pirten-good-v2.1.0.zip` 并完整解压，或使用仓库副本。
+2. 从仓库的 **Releases** 下载最新版本 zip 并完整解压，或使用仓库副本。
 3. **Windows**：双击 `install.cmd`。**macOS / Linux**：在解压后的目录里运行 `sh install.sh`。自定义安装位置可设置 `MAGPIE_BIN` 指向 Magpie 命令行程序（Windows 优先选 `magpie.com`）。
 4. 在 Magpie「插件 → 已安装」或 `magpie plugin list` 确认 `pirten good`（命令行路径末尾为 `pirten-good`）处于 `on`，同时列出 `async gateway hook  onRequest` 和 `gateway middleware  onRequest, onProvider`。
 

@@ -1,5 +1,10 @@
 # 更新记录
 
+## v2.1.1 · pirten good
+
+- 修复认证头示例仍触发 pirten 凭据拦截的问题。请求正文文本中所有 `Authorization: Bearer` 和 `Proxy-Authorization: Bearer` 值（包括真实密钥格式、变量和已有占位符）统一替换为 `[已脱敏]`。
+- 签名和加密推理字段保持原样。
+
 ## v2.1.0 · pirten good
 
 - 新增认证头脱敏：把发往 `pirten` 的请求文本里非真实密钥格式的 `Authorization: Bearer` 令牌替换为 `[已脱敏]`，避免网页搜索结果中的 `Authorization: Bearer sk-••••`、`Bearer ${API_KEY}` 等示例触发 pirten 的认证头/凭据拦截（HTTP 400）。

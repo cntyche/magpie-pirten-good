@@ -2,50 +2,15 @@ import { addReminder, CLOSED, directModel, historyTurn, LAST_TURN, reminder, TUR
 
 const NOTICE = '该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（suoxie/GPT-6 Luna）为你读图并只接收子代理的回复报告。'
 const AUTH_PLACEHOLDER = '[已脱敏]'
-// Authorization: Bearer <token>, in plain text, JSON/YAML quotes and curl -H.
-const AUTH_BEARER = /(\b(?:Proxy-)?Authorization["']?\s*:\s*["']?[ \t]*Bearer[ \t]+)(\{\{[^{}\s]+\}\}|\[[^\[\]\s]+\]|<[^<>\s]+>|\$\{[^{}\s]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s"'`\\,;)\]}]+)/gi
-// Formats Magpie's own redaction rules mask (and put back in the reply): left untouched.
-const REAL_BEARER_TOKEN = [
-  /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}$/,
-  /^(?:sk|rk|pk)-(?:proj-|ant-|live-|test-|org-)?[A-Za-z0-9_-]{20,}$/i,
-  /^(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}$/,
-  /^github_pat_[A-Za-z0-9_]{20,}$/,
-  /^glpat-[A-Za-z0-9_-]{16,}$/,
-  /^AIza[0-9A-Za-z_-]{20,}$/,
-  /^xox[baprs]-[A-Za-z0-9-]{10,}$/,
-  /^sk_live_[A-Za-z0-9]{16,}$/,
-  /^(?:AKIA|ASIA)[0-9A-Z]{16}$/,
-  /^hf_[A-Za-z0-9]{20,}$/,
-  /^gsk_[A-Za-z0-9]{20,}$/,
-  /^xai-[A-Za-z0-9]{16,}$/,
-  /^npm_[A-Za-z0-9]{20,}$/,
-  /^pypi-[A-Za-z0-9_-]{20,}$/,
-  /^dop_v1_[a-fA-F0-9]{32,}$/,
-  /^SG\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}$/,
-  /^(?:cfut_|cfat_|cfk_|cfoat_)[A-Za-z0-9_-]{16,}$/,
-  /^v1\.0-[A-Za-z0-9_-]{20,}$/,
-  /^oc_sk_[A-Za-z0-9]{16,}$/,
-]
+// Match bearer values in plain text, JSON/YAML, shell snippets and assignments.
+// Every matched value is replaced, including examples and already-redacted forms.
+const AUTH_BEARER = /(\b(?:Proxy-)?Authorization\b\s*["']?\s*[:=]\s*["']?[ \t]*Bearer[ \t]+)(\{\{[^{}\s]+\}\}|\[[^\[\]\s]+\]|<[^<>\s]+>|\$\{[^{}\s]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s"'\\,;)}\]]+)/gi
 const OPAQUE_AUTH_FIELDS = new Set(['signature', 'thinkingSignature', 'thoughtSignature', 'thought_signature', 'encrypted_content', 'encryptedContent'])
 
-function bracketPlaceholder(token) {
-  return /^(?:\{\{[^{}\s]+\}\}|\[[^\[\]\s]+\]|<[^<>\s]+>)$/.test(token)
-}
-
-function keepBearerToken(token) {
-  if (bracketPlaceholder(token)) return true
-  return REAL_BEARER_TOKEN.some(re => re.test(token))
-}
-
-// pirten rejects a request that still carries Authorization: Bearer code, even
-// when the token is only a web page's example (sk-••••, ${API_KEY}) that Magpie
-// rightly leaves alone. Real-format credentials stay for Magpie to mask and put
-// back; other tokens become a bracketed placeholder both sides accept.
 export function sanitizeAuthHeaders(text) {
   if (typeof text !== 'string' || !/authorization/i.test(text)) return text
-  return text.replace(AUTH_BEARER, (match, prefix, token) => keepBearerToken(token) ? match : prefix + AUTH_PLACEHOLDER)
+  return text.replace(AUTH_BEARER, (_match, prefix) => prefix + AUTH_PLACEHOLDER)
 }
-
 function sanitizeAuthInPlace(value) {
   if (typeof value === 'string') return sanitizeAuthHeaders(value)
   if (!value || typeof value !== 'object') return value
