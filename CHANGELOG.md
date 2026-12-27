@@ -1,5 +1,11 @@
 # 更新记录
 
+## v2.1.0 · pirten good
+
+- 新增认证头脱敏：把发往 `pirten` 的请求文本里非真实密钥格式的 `Authorization: Bearer` 令牌替换为 `[已脱敏]`，避免网页搜索结果中的 `Authorization: Bearer sk-••••`、`Bearer ${API_KEY}` 等示例触发 pirten 的认证头/凭据拦截（HTTP 400）。
+- 真实密钥格式（长 `sk-…`、JWT、`ghp_…` 等）和已有占位符保持不变，仍由 Magpie 负责脱敏与还原；签名或加密的推理块不修改。
+- 日志仍为每请求一次的四字段 JSON。
+
 ## v2.0.0 · pirten good
 
 - 插件更名为 `pirten good`，保留原图片替换和四字段日志。安装脚本改为注册插件目录，并停用默认安装位置的旧版。
