@@ -1,0 +1,112 @@
+{
+  "kind": "magpie-masking",
+  "version": 1,
+  "redact": true,
+  "shape": false,
+  "personal": true,
+  "kinds": {
+    "bucket": true,
+    "ip": true,
+    "uscc": true
+  },
+  "words": [],
+  "anyCase": false,
+  "whole": false,
+  "rules": [
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)client[_-]?secret[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)secret[_-]?key[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)private[_-]?key[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)api[_-]?key[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)access[_-]?token[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)refresh[_-]?token[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)auth[_-]?token[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)session[_-]?token[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)password[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)passwd[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)credential[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)token[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)secret[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)\\bBearer[ \\t]+[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(?i)\\bBasic[ \\t]+[\"']?([^\\s\"',;\\r\\n]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(\\b[srp]k[-_][A-Za-z0-9_./+=*?•…-]+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(\\$\\{[A-Z0-9_]+\\}|\\$[A-Z][A-Z0-9_]*)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(\\bsk-[ \\t]*\\S+)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(github_pat_[A-Za-z0-9_]*|gh[pousr]_[A-Za-z0-9_]*|glpat-[A-Za-z0-9_\\\\\\[\\]()+.?*{}-]*|AIza[A-Za-z0-9_\\\\\\[\\]()+.?*{}-]*|AKIA[A-Z0-9_]*|ASIA[A-Z0-9_]*)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(xox[a-z]?[A-Za-z0-9_\\\\\\[\\]()+.?*{}-]*|hf_[A-Za-z0-9_]*|gsk_[A-Za-z0-9_]*|xai-[A-Za-z0-9_\\\\\\[\\]()+.?*{}-]*|npm_[A-Za-z0-9_]*|pypi-[A-Za-z0-9_\\\\\\[\\]()+.?*{}-]*|dop_v1_[A-Za-z0-9_]*)"
+    },
+    {
+      "kind": "API_KEY",
+      "regex": "(cfut_[A-Za-z0-9_]*|cfat_[A-Za-z0-9_]*|cfk_[A-Za-z0-9_]*|cfoat_[A-Za-z0-9_]*|oc_sk_[A-Za-z0-9_]*|eyJ[A-Za-z0-9_\\\\\\[\\]()+.?*{}-]*)"
+    }
+  ],
+  "actions": {},
+  "allow": [],
+  "model": {
+    "on": true,
+    "name": "astrlink-guard",
+    "scores": {}
+  },
+  "images": {
+    "on": true,
+    "strict": true
+  }
+}

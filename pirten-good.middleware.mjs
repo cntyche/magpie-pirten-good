@@ -2,27 +2,75 @@ import { addReminder, CLOSED, directModel, historyTurn, LAST_TURN, reminder, TUR
 
 const NOTICE = '该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（suoxie/GPT-6 Luna）为你读图并只接收子代理的回复报告。'
 const AUTH_PLACEHOLDER = '[已脱敏]'
-// Match bearer values in plain text, JSON/YAML, shell snippets and assignments.
-// Every matched value is replaced, including examples and already-redacted forms.
-const AUTH_BEARER = /(\b(?:Proxy-)?Authorization\b\s*["']?\s*[:=]\s*["']?[ \t]*Bearer[ \t]+)(\{\{[^{}\s]+\}\}|\[[^\[\]\s]+\]|<[^<>\s]+>|\$\{[^{}\s]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s"'\\,;)}\]]+)/gi
+// Authorization: <scheme> <token>, in plain text, JSON/YAML quotes and curl -H.
+const AUTH_HEADER = /(\b(?:Proxy-)?Authorization\b\s*["']?\s*[:=]\s*["']?[ \t]*(?:Bearer|Basic|Token|Digest|Negotiate|ApiKey|AWS4-HMAC-SHA256)[ \t]+)(\{\{[^{}\s]+\}\}|\{[^{}\s]+\}|\[[^\[\]\s]+\]|<[^<>\s]+>|\$\{[^{}\s]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s"'`\\,;)}\]]+)/gi
+// Standalone Bearer tokens (including examples and variables) without Authorization:.
+const BEARER_TOKEN = /(\bBearer[ \t]+["']?)(\{\{[^{}\s]+\}\}|\{[^{}\s]+\}|\[[^\[\]\s]+\]|<[^<>\s]+>|\$\{[^{}\s]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s"'`\\,;)}\]]+)/g
+// Credential formats that pirten rejects even in documentation examples and test fixtures.
+const SECRET_TOKENS = [
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,65536}?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g,
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g,
+  /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}/g,
+  /\b(?:sk|rk|pk)-[A-Za-z0-9_\-./+=•*…]{1,}/gi,
+  /\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{6,}/gi,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}/g,
+  /\bgithub_pat_[A-Za-z0-9_]*/g,
+  /\bglpat-[A-Za-z0-9_-]{8,}/g,
+  /\bAIza[0-9A-Za-z_-]{10,}/g,
+  /\b(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[0-9A-Z]{12,}/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{6,}/g,
+  /\bxapp-[A-Za-z0-9-]{6,}/g,
+  /\bhf_[A-Za-z0-9]{8,}/g,
+  /\bgsk_[A-Za-z0-9]{8,}/g,
+  /\bxai-[A-Za-z0-9]{8,}/g,
+  /\bnpm_[A-Za-z0-9]{8,}/g,
+  /\bpypi-[A-Za-z0-9_-]{8,}/g,
+  /\bdop_v1_[a-fA-F0-9]{16,}/g,
+  /\bSG\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}/g,
+  /\bcf(?:ut|at|k|oat)_[A-Za-z0-9_-]{8,}/g,
+  /\bv1\.0-[A-Za-z0-9_-]{10,}/g,
+  /\boc_sk_[A-Za-z0-9]{8,}/g,
+]
+// API key / token / password assignments in JSON, YAML, environment and code snippets.
+const SECRET_FIELD = /(["']?)([A-Za-z0-9_-]*(?:private[_-]?key|secret[_-]?key|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|id[_-]?token|account[_-]?key|secret|password|passwd|pwd|credential|token)["']?)(\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|(\$\{[^{}\s]+\}|\{\{[^{}\s]+\}\}|\$[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]\s]+\]|<[^<>\s]+>|[A-Za-z0-9_\-+/=]{4,}))/gi
+const SECRET_HINT = /authorization|bearer|api[_-]?key|apikey|secret|token|password|passwd|pwd|credential|private key|-----begin|\beyJ|(?:sk|rk|pk)[-_]|gh[pousr]_|github_pat_|AIza|AKIA|ASIA|xox|glpat|hf_|gsk_|xai-|npm_|pypi-|dop_v1_|SG\.|cf(?:ut|at|k|oat)_|v1\.0-|oc_sk_/i
 const OPAQUE_AUTH_FIELDS = new Set(['signature', 'thinkingSignature', 'thoughtSignature', 'thought_signature', 'encrypted_content', 'encryptedContent'])
 
-export function sanitizeAuthHeaders(text) {
-  if (typeof text !== 'string' || !/authorization/i.test(text)) return text
-  return text.replace(AUTH_BEARER, (_match, prefix) => prefix + AUTH_PLACEHOLDER)
+function bracketPlaceholder(token) {
+  return /^(?:\{\{[^{}\s]+\}\}|\[[^\[\]\s]+\]|<[^<>\s]+>)$/.test(token)
 }
-function sanitizeAuthInPlace(value) {
-  if (typeof value === 'string') return sanitizeAuthHeaders(value)
+
+// Replace every credential-looking value before pirten scans the request.
+// The replacement is deterministic and idempotent so resent history stays stable.
+export function sanitizeSecrets(text) {
+  if (typeof text !== 'string' || !SECRET_HINT.test(text)) return text
+  let out = text.replace(AUTH_HEADER, (match, prefix, token) => bracketPlaceholder(token) ? match : prefix + AUTH_PLACEHOLDER)
+  out = out.replace(BEARER_TOKEN, (match, prefix, token) => bracketPlaceholder(token) ? match : prefix + AUTH_PLACEHOLDER)
+  for (const pattern of SECRET_TOKENS) out = out.replace(pattern, AUTH_PLACEHOLDER)
+  out = out.replace(SECRET_FIELD, (match, quoteBefore, key, separator, doubleQuoted, singleQuoted, bare) => {
+    const quote = doubleQuoted !== undefined ? '"' : singleQuoted !== undefined ? "'" : ''
+    const value = doubleQuoted !== undefined ? doubleQuoted : singleQuoted !== undefined ? singleQuoted : bare
+    if (!value || bracketPlaceholder(value)) return match
+    return quoteBefore + key + separator + quote + AUTH_PLACEHOLDER + quote
+  })
+  return out
+}
+
+// Kept for callers of the previous exported name.
+export const sanitizeAuthHeaders = sanitizeSecrets
+
+function sanitizeSecretsInPlace(value) {
+  if (typeof value === 'string') return sanitizeSecrets(value)
   if (!value || typeof value !== 'object') return value
   let changed = false
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const item = value[i]
       if (typeof item === 'string') {
-        const next = sanitizeAuthHeaders(item)
+        const next = sanitizeSecrets(item)
         if (next !== item) { value[i] = next; changed = true }
       } else if (item && typeof item === 'object') {
-        if (sanitizeAuthInPlace(item)) changed = true
+        if (sanitizeSecretsInPlace(item)) changed = true
       }
     }
     return changed
@@ -33,17 +81,17 @@ function sanitizeAuthInPlace(value) {
     if (OPAQUE_AUTH_FIELDS.has(key)) continue
     const child = value[key]
     if (typeof child === 'string') {
-      const next = sanitizeAuthHeaders(child)
+      const next = sanitizeSecrets(child)
       if (next !== child) { value[key] = next; changed = true }
     } else if (child && typeof child === 'object') {
-      if (sanitizeAuthInPlace(child)) changed = true
+      if (sanitizeSecretsInPlace(child)) changed = true
     }
   }
   return changed
 }
 
 function sanitizeAuth(body) {
-  try { return sanitizeAuthInPlace(body) } catch { return false }
+  try { return sanitizeSecretsInPlace(body) } catch { return false }
 }
 
 function writeLog(ctx, model, imageCount, result) {

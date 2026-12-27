@@ -1,5 +1,22 @@
 # 更新记录
 
+## v2.2.2 · pirten good
+
+- 新增独立的 [Magpie 脱敏配置](./magpie-masking.json)，含 21 条自定义规则，可按需导入。
+- 修复 `onProvider` 二次清洗时把 Magpie 脱敏生成的 `{{API_KEY_…}}` 占位符再次替换为 `[已脱敏]` 的问题，避免破坏可还原占位符。
+
+## v2.2.1 · pirten good
+
+- 增加独立 `Bearer <令牌>` 脱敏（不再要求前面有 `Authorization:`），并修复 `Bearer {env:…}` 残留右花括号的问题。
+- 覆盖更短的 `sk-…` 示例以及源码中出现的 `github_pat_` 前缀。
+- 配合 Magpie 自定义脱敏规则（字段赋值、Bearer/Basic、环境变量、常见令牌前缀）使用。
+
+## v2.2.0 · pirten good
+
+- 全量凭据脱敏：除认证头外，还清洗任意位置出现的 `sk-…`、JWT、GitHub 令牌、云密钥、私钥块等凭据样式文本，以及 `apiKey` / `x-api-key` / `token` / `secret` / `password` 等字段值和 `${API_KEY}` 变量，统一替换为 `[已脱敏]`。
+- 修复包含真实密钥格式、测试夹具或配置内容的会话在后续重发历史时反复被 pirten 拦截的问题；替换幂等，已有占位符保持原样。
+- 新增回归测试覆盖常见令牌格式、JSON/YAML/代码字段、工具调用与签名推理块保留。
+
 ## v2.1.1 · pirten good
 
 - 修复认证头示例仍触发 pirten 凭据拦截的问题。请求正文文本中所有 `Authorization: Bearer` 和 `Proxy-Authorization: Bearer` 值（包括真实密钥格式、变量和已有占位符）统一替换为 `[已脱敏]`。
