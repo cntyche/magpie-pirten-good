@@ -3,12 +3,13 @@ import { addReminder, CLOSED, directModel, historyTurn, LAST_TURN, reminder, TUR
 const NOTICE = '该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（suoxie/GPT-6 Luna）为你读图并只接收子代理的回复报告。'
 const AUTH_PLACEHOLDER = '[已脱敏]'
 // Authorization: <scheme> <token>, in plain text, JSON/YAML quotes and curl -H.
-const AUTH_HEADER = /(\b(?:Proxy-)?Authorization\b\s*["']?\s*[:=]\s*["']?[ \t]*(?:Bearer|Basic|Token|Digest|Negotiate|ApiKey|AWS4-HMAC-SHA256)[ \t]+)(\{\{[^{}\s]+\}\}|\{[^{}\s]+\}|\[[^\[\]\s]+\]|<[^<>\s]+>|\$\{[^{}\s]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s"'`\\,;)}\]]+)/gi
-// Standalone Bearer tokens (including examples and variables) without Authorization:.
-const BEARER_TOKEN = /(\bBearer[ \t]+["']?)(\{\{[^{}\s]+\}\}|\{[^{}\s]+\}|\[[^\[\]\s]+\]|<[^<>\s]+>|\$\{[^{}\s]+\}|\$[A-Za-z_][A-Za-z0-9_]*|[^\s"'`\\,;)}\]]+)/g
+const AUTH_HEADER = /(\b(?:Proxy-)?Authorization\b[ \t]*["']?[ \t]*[:=][ \t]*["']?[ \t]*(?:Bearer|Basic|Token|Digest|Negotiate|ApiKey|AWS4-HMAC-SHA256)[ \t]+["']?|\bBearer[ \t]+["']?)(\{\{[^{}\r\n]+\}\}|\{[^{}\s]+\}|\[[^\[\]\s]+\]|<[^<>\s]+>|\$\{[^{}\s]+\}|[^\s"'`\\,;)}\]]+)/gi
+// Bare Basic needs a base64-like value. Keep headings like “Basic usage”.
+const BASIC_TOKEN = /(\b[Bb][Aa][Ss][Ii][Cc][ \t]+["']?)([A-Za-z0-9+/]{4,}={1,2}|[A-Za-z0-9+/]{2,}[A-Z0-9+/][A-Za-z0-9+/]{5,})/g
+// Consume multiline blocks before matching individual assignment lines.
+const PRIVATE_BLOCK = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,65536}?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g
 // Credential formats that pirten rejects even in documentation examples and test fixtures.
 const SECRET_TOKENS = [
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,65536}?-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g,
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----/g,
   /\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{4,}/g,
   /\b(?:sk|rk|pk)-[A-Za-z0-9_\-./+=•*…]{1,}/gi,
@@ -31,28 +32,42 @@ const SECRET_TOKENS = [
   /\bv1\.0-[A-Za-z0-9_-]{10,}/g,
   /\boc_sk_[A-Za-z0-9]{8,}/g,
 ]
-// API key / token / password assignments in JSON, YAML, environment and code snippets.
-const SECRET_FIELD = /(["']?)([A-Za-z0-9_-]*(?:private[_-]?key|secret[_-]?key|client[_-]?secret|api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|id[_-]?token|account[_-]?key|secret|password|passwd|pwd|credential|token)["']?)(\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|(\$\{[^{}\s]+\}|\{\{[^{}\s]+\}\}|\$[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]\s]+\]|<[^<>\s]+>|[A-Za-z0-9_\-+/=]{4,}))/gi
-const SECRET_HINT = /authorization|bearer|api[_-]?key|apikey|secret|token|password|passwd|pwd|credential|private key|-----begin|\beyJ|(?:sk|rk|pk)[-_]|gh[pousr]_|github_pat_|AIza|AKIA|ASIA|xox|glpat|hf_|gsk_|xai-|npm_|pypi-|dop_v1_|SG\.|cf(?:ut|at|k|oat)_|v1\.0-|oc_sk_/i
+// Match the suffix so prefixed names (MCP_API_KEY, client_secret) work too.
+// Only horizontal whitespace may separate a field and its value. Never take
+// the next line of a document as the value of an empty field or heading.
+const SECRET_NAME = /(?:(?:api|private|secret|account)[_-]?key|secret|password|passwd|pwd|credential|token)$/i
+const ENV_REF = /(?:\{env:|\$\{)([a-z_][\w.-]*)\}|\$(?:env:)?([a-z_]\w*)/gi
+const SECRET_FIELD = /((?:(?:api|private|secret|account)[_-]?key|secret|password|passwd|pwd|credential|token)["']?[ \t]*[:=][ \t]*)("(?:\\[^\r\n]|[^"\\\r\n])*"|'(?:\\[^\r\n]|[^'\\\r\n])*'|`[^`\r\n]+`|\{env:[\w.-]+\}|\$\{[^{}\s]+\}|\{\{[^{}\r\n]+\}\}|\[[^\[\]\s]+\]|<[^<>\s]+>|[^=\s"'`{},;()\[\]<>][^\s"'`{},;()\[\]<>]*)/gi
+const SECRET_HINT = /authorization|bearer|basic|(?:api|private|account)[_-]?key|secret|token|password|passwd|pwd|credential|-----begin|\beyJ|(?:sk|rk|pk)[-_]|gh[pousr]_|github_pat_|AIza|AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA|xox|xapp-|glpat|hf_|gsk_|xai-|npm_|pypi-|dop_v1_|SG\.|cf(?:ut|at|k|oat)_|v1\.0-|oc_sk_/i
 const OPAQUE_AUTH_FIELDS = new Set(['signature', 'thinkingSignature', 'thoughtSignature', 'thought_signature', 'encrypted_content', 'encryptedContent'])
 
 function bracketPlaceholder(token) {
-  return /^(?:\{\{[^{}\s]+\}\}|\[[^\[\]\s]+\]|<[^<>\s]+>)$/.test(token)
+  return /^(?:\{\{[^{}\r\n]+\}\}|\[[^\[\]\s]+\]|<[^<>\s]+>)$/.test(token)
 }
 
 // Replace every credential-looking value before pirten scans the request.
 // The replacement is deterministic and idempotent so resent history stays stable.
 export function sanitizeSecrets(text) {
   if (typeof text !== 'string' || !SECRET_HINT.test(text)) return text
-  let out = text.replace(AUTH_HEADER, (match, prefix, token) => bracketPlaceholder(token) ? match : prefix + AUTH_PLACEHOLDER)
-  out = out.replace(BEARER_TOKEN, (match, prefix, token) => bracketPlaceholder(token) ? match : prefix + AUTH_PLACEHOLDER)
-  for (const pattern of SECRET_TOKENS) out = out.replace(pattern, AUTH_PLACEHOLDER)
-  out = out.replace(SECRET_FIELD, (match, quoteBefore, key, separator, doubleQuoted, singleQuoted, bare) => {
-    const quote = doubleQuoted !== undefined ? '"' : singleQuoted !== undefined ? "'" : ''
-    const value = doubleQuoted !== undefined ? doubleQuoted : singleQuoted !== undefined ? singleQuoted : bare
-    if (!value || bracketPlaceholder(value)) return match
-    return quoteBefore + key + separator + quote + AUTH_PLACEHOLDER + quote
+  let out = text.replace(PRIVATE_BLOCK, AUTH_PLACEHOLDER)
+  out = out.replace(AUTH_HEADER, (match, prefix, token) => bracketPlaceholder(token) ? match : prefix + AUTH_PLACEHOLDER)
+  out = out.replace(BASIC_TOKEN, (_, prefix) => prefix + AUTH_PLACEHOLDER)
+  // Take the complete value before scanning known token prefixes: otherwise
+  // a prefix-only replacement can leave the tail of a password exposed.
+  out = out.replace(SECRET_FIELD, (match, prefix, raw) => {
+    const quote = /^["'`]/.test(raw) ? raw[0] : ''
+    const value = quote ? raw.slice(1, -1) : raw
+    if (!value || bracketPlaceholder(value) || (!quote && /^(?:null|true|false)$/.test(value))) return match
+    // Keep serialized JSON parseable when a numeric PIN/token becomes a string.
+    const wrap = !quote && /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value) && /"[ \t]*:/.test(prefix) ? '"' : quote
+    return prefix + wrap + AUTH_PLACEHOLDER + wrap
   })
+  // Only credential references outside assignments. Never resolve the variable.
+  out = out.replace(ENV_REF, (match, braced, plain, offset, source) => {
+    if (source[offset - 1] === '{' || !SECRET_NAME.test(braced || plain)) return match
+    return AUTH_PLACEHOLDER
+  })
+  for (const pattern of SECRET_TOKENS) out = out.replace(pattern, AUTH_PLACEHOLDER)
   return out
 }
 
@@ -81,7 +96,13 @@ function sanitizeSecretsInPlace(value) {
     if (OPAQUE_AUTH_FIELDS.has(key)) continue
     const child = value[key]
     if (typeof child === 'string') {
-      const next = sanitizeSecrets(child)
+      // Structured tool results may carry a value without a textual "key: ...".
+      let next
+      if (child && SECRET_NAME.test(key) && !bracketPlaceholder(child)) next = AUTH_PLACEHOLDER
+      else if (/^(?:proxy-)?authorization$/i.test(key)) {
+        const prefix = 'Authorization: '
+        next = sanitizeSecrets(prefix + child).slice(prefix.length)
+      } else next = sanitizeSecrets(child)
       if (next !== child) { value[key] = next; changed = true }
     } else if (child && typeof child === 'object') {
       if (sanitizeSecretsInPlace(child)) changed = true
