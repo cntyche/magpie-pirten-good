@@ -32,7 +32,7 @@ test('Magpie 导入约束：格式、数量、长度、唯一性和非空匹配'
   }
 })
 
-test('MCP 文档：保留示例结构，处理完整引用，二次处理没有新增命中', () => {
+test('MCP 文档：普通文本保留示例结构，工具返回的认证代码块整段省略', () => {
   const doc = [
     'another header credential:', '', '```jsonc', '{',
     '  "MCP_API_KEY": "{env:MCP_API_KEY}",',
@@ -43,13 +43,67 @@ test('MCP 文档：保留示例结构，处理完整引用，二次处理没有�
   ].join('\n')
   const refs = ['{env:MCP_API_KEY}', '{env:MCP_CLIENT_SECRET}', '{env:CONTEXT7_API_KEY}']
   assert.deepEqual(values(doc).sort(), refs.sort())
-  const expected = refs.reduce((s, v) => s.replaceAll(v, mask), doc)
+  assert.equal(sanitizeSecrets(doc), refs.reduce((s, v) => s.replaceAll(v, mask), doc))
+  const expected = `another header credential:\n\n[已省略含认证配置的示例]\n--header 'CONTEXT7_API_KEY=${mask}'\nShell: $NAME`
   const ctx = { protocol: 'responses', state: {}, provider: { id: 'pirten' } }
   const body = { model: 'pirten/example', input: [{ type: 'function_call_output', call_id: '1', output: doc }] }
   assert.equal(onRequest(body, ctx).input[0].output, expected)
   assert.deepEqual(values(expected), [])
   assert.equal(onProvider(body, ctx), undefined)
   assert.equal(body.input[0].output, expected)
+})
+
+test('模拟网关记住旧规则误报：工具结果不再产生可重复命中的代码围栏和凭据占位符', () => {
+  const examples = [
+    '"MCP_API_KEY": "{env:MCP_API_KEY}"',
+    '"MCP_API_KEY": "{env:MCP_API_KEY}"',
+    "--header 'CONTEXT7_API_KEY={env:CONTEXT7_API_KEY}'",
+    '"CONTEXT7_API_KEY": "{env:CONTEXT7_API_KEY}"',
+    '"headers": { "Authorization": "Bearer {env:MCP_API_KEY}" }',
+    '"client_id": "{env:MCP_CLIENT_ID}", "client_secret": "{env:MCP_CLIENT_SECRET}"',
+  ]
+  const docs = [
+    'Use `{env:MCP_API_KEY}` in the configuration.\n```jsonc\n{"mode":"stdio"}\n```',
+    ['See `$NAME`', '```jsonc title="demo.jsonc"\n{"other":true}\n```', ...examples.map((s, i) => '```' + (i === 2 ? 'sh' : 'jsonc') + '\n' + s + '\n```'), 'End'].join('\n'),
+  ]
+  const ctx = { protocol: 'chat', state: {}, provider: { id: 'pirten' } }
+  const body = { model: 'pirten/example', messages: docs.map((content, i) => ({ role: 'tool', tool_call_id: String(i), content })) }
+  const known = text => text.replaceAll('```jsonc', '{{API_KEY_code0001}}').replaceAll(mask, '{{API_KEY_mask0001}}')
+  assert.match(known(sanitizeSecrets(docs[1])), /Bearer \{\{API_KEY_mask0001\}\}/)
+  onRequest(body, ctx)
+  for (const message of body.messages) {
+    assert.equal(known(message.content), message.content)
+    assert.doesNotMatch(message.content, /Bearer|Authorization|client_secret|MCP_API_KEY|CONTEXT7_API_KEY/)
+  }
+  assert.equal(body.messages[0].content, 'Use [已省略凭据引用] in the configuration.\n``` jsonc\n{"mode":"stdio"}\n```')
+  assert.equal(body.messages[1].content, ['See `$NAME`', '``` jsonc title="demo.jsonc"\n{"other":true}\n```', ...examples.map(() => '[已省略含认证配置的示例]'), 'End'].join('\n'))
+  assert.equal(onProvider(body, ctx), undefined)
+})
+
+test('文档省略只作用于工具结果，保留用户代码、调用参数、签名和普通代码块', () => {
+  const snippet = '```jsonc\n{"client_secret":"{env:MCP_CLIENT_SECRET}"}\n```'
+  const wrapped = { type: 'text', text: snippet }
+  const plain = '```jsonc\n{"version":2}\n```'
+  const body = { model: 'group/demo', messages: [
+    { role: 'user', content: snippet },
+    { role: 'assistant', content: [{ type: 'tool_use', input: { value: snippet } }] },
+    { role: 'user', content: [{ type: 'tool_result', content: [wrapped, plain, { type: 'thinking', thinking: snippet }] }] },
+  ] }
+  const ctx = { protocol: 'anthropic', provider: { id: 'pirten' } }
+  assert.equal(onRequest(body, ctx), undefined)
+  onProvider(body, ctx)
+  assert.equal(body.messages[0].content, sanitizeSecrets(snippet))
+  assert.equal(body.messages[1].content[0].input.value, sanitizeSecrets(snippet))
+  assert.deepEqual(body.messages[2].content[0].content, [{ type: 'text', text: '[已省略含认证配置的示例]' }, plain, { type: 'thinking', thinking: snippet }])
+  assert.equal(onProvider(body, ctx), undefined)
+})
+
+test('四字符围栏、CRLF、行内示例和不完整工具输出', () => {
+  const content = ['说明', '  ~~~~sh', '~~~', 'Authorization: Bearer {{API_KEY_demo1234}}', '  ~~~~', 'Use `token=demo` or `--help`.', '```json', 'token=other', '保留后文'].join('\r\n')
+  const response = { content }
+  const body = { model: 'pirten/example', contents: [{ parts: [{ functionResponse: { name: 'demo', response } }] }] }
+  onRequest(body, { protocol: 'gemini' })
+  assert.equal(response.content, ['说明', '  [已省略含认证配置的示例]', 'Use [已省略含认证配置的示例] or `--help`.', '```json', `token=${mask}`, '保留后文'].join('\r\n'))
 })
 
 test('段落、代码围栏、比较表达式和普通变量不会被当成凭据', () => {

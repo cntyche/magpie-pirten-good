@@ -74,18 +74,78 @@ export function sanitizeSecrets(text) {
 // Kept for callers of the previous exported name.
 export const sanitizeAuthHeaders = sanitizeSecrets
 
-function sanitizeSecretsInPlace(value) {
-  if (typeof value === 'string') return sanitizeSecrets(value)
+// A documentation example can still contain a complete credential assignment
+// or header after masking its value. Omit the example in tool output only.
+// Non-global copies keep detection independent of replace() and lastIndex.
+const EXAMPLE_FIELD = new RegExp(SECRET_FIELD.source, 'i')
+const EXAMPLE_AUTH = new RegExp(AUTH_HEADER.source, 'i')
+const EXAMPLE_REF = new RegExp('^(?:' + ENV_REF.source + ')$', 'i')
+const OMITTED = '[已省略含认证配置的示例]'
+
+function credentialExample(code) {
+  return EXAMPLE_FIELD.test(code) || EXAMPLE_AUTH.test(code) || /-----BEGIN [A-Z0-9 ]*PRIVATE KEY/.test(code)
+}
+
+function toolDocument(text) {
+  if ((!text.includes('`') && !text.includes('~~~')) || !SECRET_HINT.test(text)) return text
+  // Keep serialized JSON intact. Only Markdown prose has inline examples.
+  if (/^\s*[\[{]/.test(text) && !text.includes('\n')) {
+    try { JSON.parse(text); return text } catch { /* ordinary Markdown */ }
+  }
+  const lines = text.split('\n')
+  const jsonc = []
+  let opening = -1
+  let fence = ''
+  let changed = false
+  const result = []
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const marker = /^([ \t]*)(`{3,}|~{3,})([^\r\n]*)\r?$/.exec(line)
+    if (opening !== -1) {
+      if (!marker || !marker[2].startsWith(fence) || marker[3].trim()) continue
+      const code = lines.slice(opening + 1, i).join('\n')
+      if (credentialExample(code)) {
+        result.push(lines[opening].slice(0, lines[opening].indexOf(fence)) + OMITTED + (line.endsWith('\r') ? '\r' : ''))
+        changed = true
+      } else {
+        if (/^[ \t]*```jsonc(?:[ \t]|\r?$)/.test(lines[opening])) jsonc.push(result.length)
+        for (let j = opening; j <= i; j++) result.push(lines[j])
+      }
+      opening = -1
+    } else if (marker) {
+      opening = i
+      fence = marker[2]
+    } else {
+      const out = line.replace(/`([^`\r\n]+)`/g, (full, code) => {
+        const ref = EXAMPLE_REF.exec(code)
+        if (ref && SECRET_NAME.test(ref[1] || ref[2])) return '[已省略凭据引用]'
+        return credentialExample(code) ? OMITTED : full
+      })
+      if (out !== line) changed = true
+      result.push(out)
+    }
+  }
+  // Never discard the rest of a truncated tool result. The normal credential
+  // sanitizer below still handles its values.
+  if (opening !== -1) for (let j = opening; j < lines.length; j++) result.push(lines[j])
+  if (!changed) return text
+  // Older rules captured the Markdown opener as a known API key. Use the
+  // equivalent spaced info string so Magpie keeps the remaining blocks intact.
+  for (const j of jsonc) result[j] = result[j].replace('```jsonc', '``` jsonc')
+  return result.join('\n')
+}
+
+function sanitizeSecretsInPlace(value, toolOutput = false) {
   if (!value || typeof value !== 'object') return value
   let changed = false
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const item = value[i]
       if (typeof item === 'string') {
-        const next = sanitizeSecrets(item)
+        const next = sanitizeSecrets(toolOutput ? toolDocument(item) : item)
         if (next !== item) { value[i] = next; changed = true }
       } else if (item && typeof item === 'object') {
-        if (sanitizeSecretsInPlace(item)) changed = true
+        if (sanitizeSecretsInPlace(item, toolOutput)) changed = true
       }
     }
     return changed
@@ -95,6 +155,10 @@ function sanitizeSecretsInPlace(value) {
   for (const key of Object.keys(value)) {
     if (OPAQUE_AUTH_FIELDS.has(key)) continue
     const child = value[key]
+    const inResult = toolOutput ||
+      (key === 'content' && (value.role === 'tool' || value.role === 'function' || value.type === 'tool_result')) ||
+      (key === 'output' && (value.type === 'function_call_output' || value.type === 'custom_tool_call_output' || value.type === 'mcp_call')) ||
+      key === 'functionResponse' || key === 'function_response'
     if (typeof child === 'string') {
       // Structured tool results may carry a value without a textual "key: ...".
       let next
@@ -102,10 +166,10 @@ function sanitizeSecretsInPlace(value) {
       else if (/^(?:proxy-)?authorization$/i.test(key)) {
         const prefix = 'Authorization: '
         next = sanitizeSecrets(prefix + child).slice(prefix.length)
-      } else next = sanitizeSecrets(child)
+      } else next = sanitizeSecrets(inResult ? toolDocument(child) : child)
       if (next !== child) { value[key] = next; changed = true }
     } else if (child && typeof child === 'object') {
-      if (sanitizeSecretsInPlace(child)) changed = true
+      if (sanitizeSecretsInPlace(child, inResult)) changed = true
     }
   }
   return changed
