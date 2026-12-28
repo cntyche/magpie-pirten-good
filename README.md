@@ -48,7 +48,7 @@ Magpie 网关插件。为 `pirten` 的所有模型限制单个会话的请求轮
 ## 安装和更新
 
 1. 在网关所在的机器上安装支持异步请求钩子与中间件的 Magpie，实测版本 0.1.7747。首次加载异步钩子时，Magpie 会按需下载 Bun。安装无需另装 Node.js、npm 或 Git。
-2. 从仓库的 **Releases** 下载 `pirten-good-v2.2.3.zip` 并完整解压，或使用仓库副本。
+2. 下载 [main 分支的完整 ZIP](https://github.com/cntyche/magpie-pirten-no-images/archive/refs/heads/main.zip) 并解压，进入含 `package.json` 的目录。需要已发布的特定版本时，可从 [Releases](https://github.com/cntyche/magpie-pirten-no-images/releases) 下载对应安装包。插件和独立脱敏规则应取自同一版本。
 3. **Windows**：双击 `install.cmd`。**macOS / Linux**：在解压后的目录里运行 `sh install.sh`。自定义安装位置可设置 `MAGPIE_BIN` 指向 Magpie 命令行程序（Windows 优先选 `magpie.com`）。
 4. 在 Magpie「插件 → 已安装」或 `magpie plugin list` 确认 `pirten good`（命令行路径末尾为 `pirten-good`）处于 `on`，同时列出 `async gateway hook  onRequest` 和 `gateway middleware  onRequest, onProvider`。
 
