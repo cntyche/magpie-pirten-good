@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pirten 图片设置</title>
+  <link rel="stylesheet" href="settings.css">
+  <script src="_magpie/bridge.js"></script>
+  <script src="settings.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>图片处理</h1>
+    <p class="intro">选择 Pirten 收到带图片的请求时，插件如何处理图片。</p>
+    <section aria-label="图片处理选项">
+      <label for="image-mode">图片处理方式</label>
+      <select id="image-mode" aria-describedby="mode-description" disabled>
+        <option value="replace">替换为提示（默认）</option>
+        <option value="base64Text">转换为 Base64 文本</option>
+      </select>
+      <p id="mode-description">正在读取当前设置…</p>
+      <div class="actions">
+        <button type="button" id="save" disabled>保存设置</button>
+        <button type="button" id="retry" hidden>重新读取</button>
+        <span id="status" role="status" aria-live="polite"></span>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

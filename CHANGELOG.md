@@ -1,5 +1,15 @@
 # 更新记录
 
+## v2.2.7 · pirten good
+
+- 新增「Pirten 图片设置」页面。在 Magpie 左侧「插件」分组打开页面，即可用下拉菜单切换图片模式。保存时保留插件的其他选项。
+
+## v2.2.6 · pirten good
+
+- 新增可选的图片 Base64 转换。插件选项 `imageMode` 保存为 `base64Text` 后，发往 Pirten 的图片字节会以纯文本发送。默认 `replace` 继续使用原有提示。
+- 只有链接、文件 ID 或无效数据的图片显示无法转换的原因。直连 Pirten 后回退到备用提供商时，备用端仍收到默认提示。
+- 新增四种客户端协议的回归测试，并用隔离的 Magpie 验证 Chat Completions 和开启严格图片脱敏的 Responses 请求。独立的 13 条脱敏规则保持不变。
+
 ## v2.2.5 · pirten good
 
 - 修复 OpenCode 等客户端的工具读取结果中，未加 Markdown 围栏的认证代码仍可能触发 Pirten HTTP 400 的情况。动态拼接、插值和已脱敏的认证头示例会在发往 Pirten 的副本中按行省略，保留原行号、缩进及其余行。

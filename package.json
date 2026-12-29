@@ -1,16 +1,23 @@
 {
   "name": "pirten-good",
-  "version": "2.2.5",
+  "version": "2.2.7",
   "private": true,
   "type": "module",
   "description": "pirten good: Magpie session limits, handoff reminders, image filtering and full credential sanitization for pirten.",
   "scripts": {
-    "test": "node --test pirten-good.test.mjs masking.test.mjs turns.test.mjs",
+    "test": "node --test pirten-good.test.mjs image-mode.test.mjs masking.test.mjs turns.test.mjs",
     "test:sessions": "bun sessions.bun.mjs"
   },
   "magpie": {
     "name": "pirten good",
     "hooks": "./pirten-good.hooks.mjs",
-    "middleware": "./pirten-good.middleware.mjs"
+    "middleware": "./pirten-good.middleware.mjs",
+    "page": {
+      "title": "Pirten 图片设置",
+      "file": "settings/index.html"
+    },
+    "options": {
+      "imageMode": "replace"
+    }
   }
 }

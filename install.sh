@@ -2,7 +2,7 @@
 set -eu
 
 here=$(CDPATH='' cd -P "$(dirname "$0")" && pwd)
-files='package.json pirten-good.middleware.mjs pirten-good.hooks.mjs turns.mjs'
+files='package.json pirten-good.middleware.mjs pirten-good.hooks.mjs turns.mjs settings/index.html settings/settings.css settings/settings.js'
 for file in $files; do
   if [ ! -f "$here/$file" ]; then
     echo '请先完整解压 ZIP，再运行 sh install.sh。' >&2
@@ -34,7 +34,7 @@ case "$config" in
   *) echo '无法获取 Magpie 数据目录，请检查 magpie data。' >&2; exit 1 ;;
 esac
 dir=$config/local-plugins/pirten-good
-mkdir -p "$dir"
+mkdir -p "$dir/settings"
 if [ "$here" != "$dir" ]; then
   for file in $files; do
     cp "$here/$file" "$dir/$file"

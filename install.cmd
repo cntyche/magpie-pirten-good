@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul
-set "files=package.json pirten-good.middleware.mjs pirten-good.hooks.mjs turns.mjs"
+set "files=package.json pirten-good.middleware.mjs pirten-good.hooks.mjs turns.mjs settings\index.html settings\settings.css settings\settings.js"
 for %%F in (%files%) do if not exist "%~dp0%%F" (
   echo 请先完整解压 ZIP，再运行 install.cmd。
   goto failed
@@ -25,6 +25,8 @@ set "dir=%config%\local-plugins"
 set "dest=%dir%\pirten-good"
 if not exist "%dest%\" mkdir "%dest%"
 if not exist "%dest%\" goto failed
+if not exist "%dest%\settings\" mkdir "%dest%\settings"
+if not exist "%dest%\settings\" goto failed
 if /i not "%~dp0"=="%dest%\" for %%F in (%files%) do (
   copy /b /y "%~dp0%%F" "%dest%\%%F" >nul
   if errorlevel 1 goto failed

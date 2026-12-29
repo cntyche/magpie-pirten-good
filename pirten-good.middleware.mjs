@@ -176,7 +176,7 @@ function sanitizeSecretsInPlace(value, toolOutput = false) {
     return changed
   }
   // Signed and encrypted vendor blocks must go back byte for byte.
-  if (value.type === 'thinking' || value.type === 'redacted_thinking' || value.type === 'thought' || value.thought === true || value.thoughtSignature || value.thought_signature) return false
+  if (isSigned(value)) return false
   for (const key of Object.keys(value)) {
     if (OPAQUE_AUTH_FIELDS.has(key)) continue
     const child = value[key]
@@ -202,6 +202,11 @@ function sanitizeSecretsInPlace(value, toolOutput = false) {
 
 function sanitizeAuth(body) {
   try { return sanitizeSecretsInPlace(body) } catch { return false }
+}
+
+function isSigned(value) {
+  return value.type === 'thinking' || value.type === 'redacted_thinking' || value.type === 'thought' ||
+    value.thought === true || value.thoughtSignature || value.thought_signature
 }
 
 function writeLog(ctx, model, imageCount, result) {
@@ -248,28 +253,149 @@ function isImage(part) {
   }
 }
 
-function filter(body, protocol, model, ctx, changed) {
+const CONTENT_KEYS = ['messages', 'input', 'contents', 'system', 'systemInstruction', 'system_instruction', 'instructions']
+const DATA_URI = /^data:(image\/[\w.+-]+)(?:;charset=[\w.-]+)?;base64,([\s\S]*)$/i
+const INLINE_URI = /data:(image\/[\w.+-]+)(?:;charset=[\w.-]+)?;base64,([a-z0-9+/_=-]+)/gi
+const MIME = /^image\/[a-z0-9][a-z0-9.+-]*$/i
+const NO_BYTES = '[图片未转换，原请求没有可用的 Base64 图片数据] ' + NOTICE
+
+function base64(value) {
+  if (typeof value !== 'string') return
+  const data = /\s/.test(value) ? value.replace(/\s/g, '') : value
+  if (!/^[a-z0-9+/_-]+={0,2}$/i.test(data)) return
+  const bare = data.replace(/=+$/, '')
+  const remainder = bare.length % 4
+  if (remainder === 1 || (data !== bare && data.length % 4 !== 0)) return
+  return bare.replace(/-/g, '+').replace(/_/g, '/') + (remainder === 0 ? '' : remainder === 2 ? '==' : '=')
+}
+
+function fromDataURI(value) {
+  if (typeof value !== 'string') return
+  const match = DATA_URI.exec(value)
+  if (match) return payload(match[1], match[2])
+}
+
+function payload(mime, raw) {
+  const data = base64(raw)
+  if (data) return { mime: typeof mime === 'string' && MIME.test(mime) ? mime.toLowerCase() : '', data }
+}
+
+// An untyped string in images may be a filename or ID. Check its signature.
+const IMAGE_SIGNATURES = [
+  [/^iVBORw0KGgo/, 'image/png'], [/^\/9j\//, 'image/jpeg'], [/^R0lGOD[dh]/, 'image/gif'],
+  [/^UklGR[a-z0-9+/]{6}XRUJQ/i, 'image/webp'],
+]
+
+function imagePayload(part) {
+  if (typeof part === 'string') {
+    const uri = fromDataURI(part)
+    if (uri) return uri
+    for (const [pattern, mime] of IMAGE_SIGNATURES) if (pattern.test(part)) return payload(mime, part)
+    return
+  }
+  if (!part || typeof part !== 'object') return
+  const result = part.type === 'image_generation_call' ? part.result : undefined
+  const candidates = [part, part.source, part.file, part.image_url, part.image, part.image_file,
+    part.inlineData, part.inline_data, part.fileData, part.file_data, result]
+  for (const item of candidates) {
+    if (typeof item === 'string') {
+      const found = fromDataURI(item)
+      if (found) return found
+    } else if (item && typeof item === 'object') {
+      const mime = item.mime_type || item.media_type || item.mimeType || item.mediaType || item.mime
+      for (const ref of [item.image_url, item.url, item.file_url, item.file_uri, item.fileUri]) {
+        const found = fromDataURI(ref)
+        if (found) return found
+      }
+      if (typeof mime === 'string' && !MIME.test(mime)) continue
+      for (const raw of [item.data, item.file_data, item.b64_json, item.base64]) {
+        const found = fromDataURI(raw) || payload(mime, raw)
+        if (found) return found
+      }
+    }
+  }
+  if (typeof result === 'string') return payload(undefined, result)
+}
+
+function imageLabel(image) {
+  if (!image) return NO_BYTES
+  // A single line also works when replacing a URI inside a JSON string.
+  return '[图片 Base64' + (image.mime ? ' ' + image.mime : '') + ' ' + image.data + ']'
+}
+
+function imageReference(part) {
+  if (typeof part === 'string') return /^https?:\/\//i.test(part) ? '远程图片链接' : ''
+  if (!part || typeof part !== 'object') return ''
+  for (const entry of [part, part.source, part.file, part.image_url, part.image_file, part.fileData, part.file_data]) {
+    if (typeof entry === 'string' && /^https?:\/\//i.test(entry)) return '远程图片链接'
+    if (!entry || typeof entry !== 'object') continue
+    for (const value of [entry.image_url, entry.url, entry.file_url, entry.fileUri, entry.file_uri]) {
+      if (typeof value === 'string' && /^https?:\/\//i.test(value)) return '远程图片链接'
+    }
+    if (entry.file_id || entry.fileId) return '图片文件 ID'
+  }
+  return ''
+}
+
+function imageMarkers() {
+  // Keep labels out of credential filtering and provider attempts other than pirten.
+  return { prefix: '[pirten-good-image-' + Math.random().toString(36).slice(2) + '-', values: [] }
+}
+
+function restoreImages(body, pending, sendBytes) {
+  if (!pending?.values.length) return false
+  const marker = new RegExp('\\[' + pending.prefix.slice(1) + '(\\d+)\\]', 'g')
+  let changed = false
+  function visit(value) {
+    if (typeof value === 'string') return value.replace(marker, (match, n) => {
+      const replacement = pending.values[Number(n)]
+      if (replacement === undefined) return match
+      changed = true
+      return sendBytes ? replacement : NOTICE
+    })
+    if (!value || typeof value !== 'object' || isSigned(value)) return value
+    for (const key of Object.keys(value)) {
+      if (!OPAQUE_AUTH_FIELDS.has(key)) value[key] = visit(value[key])
+    }
+    return value
+  }
+  for (const key of CONTENT_KEYS) if (body[key] != null) body[key] = visit(body[key])
+  return changed
+}
+
+function filter(body, protocol, model, ctx, changed, deferImages) {
   // Magpie passes the client's format, even when it translates Chat to Responses.
   const responses = protocol === 'responses'
+  const pending = ctx.options?.imageMode === 'base64Text' ? imageMarkers() : null
   let imageCount = 0
 
-  function textPart(role) {
+  function replacement(part, mime, raw) {
     changed = true
     imageCount++
-    if (protocol === 'gemini') return { text: NOTICE }
+    if (!pending) return NOTICE
+    const image = mime ? payload(mime, raw) : imagePayload(part)
+    const ref = image ? '' : imageReference(part)
+    // Links and file IDs can contain credentials. Report their kind only.
+    const label = ref ? '[图片未转换，原请求只提供了' + ref + '] ' + NOTICE : imageLabel(image)
+    const index = pending.values.push(label) - 1
+    return pending.prefix + index + ']'
+  }
+
+  function textPart(role, part) {
+    const text = replacement(part)
+    if (protocol === 'gemini') return { text }
     const type = responses ? (role === 'assistant' ? 'output_text' : 'input_text') : 'text'
-    return { type, text: NOTICE }
+    return { type, text }
   }
 
   function cleanText(text) {
     if (typeof text !== 'string' || !/data:image\//i.test(text)) return text
+    if (pending) {
+      const embedded = DATA_URI.exec(text)
+      if (embedded && /^[a-z0-9+/_=\s-]*$/i.test(embedded[2])) return replacement(undefined, embedded[1], embedded[2])
+    }
     // Some tools embed a data URI in Markdown or a serialized result.
-    const result = text.replace(/data:image\/[\w.+-]+(?:;charset=[\w.-]+)?;base64,[a-z0-9+/_=-]+/gi, () => {
-      imageCount++
-      return NOTICE
-    })
-    if (result !== text) changed = true
-    return result
+    return text.replace(INLINE_URI, (_, mime, raw) => replacement(undefined, mime, raw))
   }
 
   function visit(part, role) {
@@ -279,7 +405,8 @@ function filter(body, protocol, model, ctx, changed) {
       for (let i = 0; i < part.length; i++) part[i] = visit(part[i], role)
       return part
     }
-    if (isImage(part)) return textPart(role)
+    if (isSigned(part)) return part
+    if (isImage(part)) return textPart(role, part)
 
     // Walk message and result content only. Tool schemas and call arguments
     // can themselves describe images, and must stay intact.
@@ -290,13 +417,12 @@ function filter(body, protocol, model, ctx, changed) {
     if (part.output != null) part.output = visit(part.output, speaker)
     // Some Chat clients keep images in a separate array on the message.
     if (part.role && Array.isArray(part.images) && part.images.length) {
-      const count = part.images.length
+      const images = part.images
       delete part.images
       if (Array.isArray(part.content)) {
-        for (let i = 0; i < count; i++) part.content.push(textPart(speaker))
+        for (const image of images) part.content.push(textPart(speaker, image))
       } else {
-        imageCount += count
-        part.content = [part.content, ...Array(count).fill(NOTICE)].filter(Boolean).join('\n')
+        part.content = [part.content, ...images.map(image => replacement(image))].filter(Boolean).join('\n')
       }
       changed = true
     }
@@ -308,14 +434,16 @@ function filter(body, protocol, model, ctx, changed) {
     // into the JSON result so the function response remains valid.
     const fn = part.functionResponse || part.function_response
     if (fn?.response != null) fn.response = visit(fn.response, speaker)
-    if (Array.isArray(fn?.parts) && fn.parts.some(isImage)) {
-      const keep = fn.parts.filter(p => !isImage(p))
-      const removed = fn.parts.length - keep.length
-      const notices = Array(removed).fill(NOTICE)
-      imageCount += removed
+    if (Array.isArray(fn?.parts) && fn.parts.some(p => isImage(p) && !isSigned(p))) {
+      const keep = []
+      const notices = []
+      for (const p of fn.parts) {
+        if (isImage(p) && !isSigned(p)) notices.push(replacement(p))
+        else keep.push(p)
+      }
       if (keep.length) fn.parts = keep
       else delete fn.parts
-      fn.response = { ...fn.response, imageNotices: notices }
+      fn.response = { ...fn.response, imageNotices: [...(Array.isArray(fn.response?.imageNotices) ? fn.response.imageNotices : []), ...notices] }
       changed = true
     }
     return part
@@ -330,27 +458,31 @@ function filter(body, protocol, model, ctx, changed) {
     body.input = body.input.filter(item => item?.type !== 'computer_call' || !screenshots.has(item.call_id))
     for (let i = 0; i < body.input.length; i++) {
       const item = body.input[i]
-      if (isImage(item) || (item?.type === 'computer_call_output' && isImage(item.output)) ||
+      if ((isImage(item) && !isSigned(item)) || (item?.type === 'computer_call_output' && isImage(item.output)) ||
           (item?.type === 'image_generation_call' && item.result)) {
-        body.input[i] = { role: 'user', content: [textPart('user')] }
+        body.input[i] = { role: 'user', content: [textPart('user', item.type === 'computer_call_output' ? item.output : item)] }
       }
     }
   }
 
-  for (const key of ['messages', 'input', 'contents', 'system', 'systemInstruction', 'system_instruction', 'instructions']) {
+  for (const key of CONTENT_KEYS) {
     if (body[key] != null) body[key] = visit(body[key], 'user')
   }
   if (sanitizeAuth(body)) changed = true
+  if (pending?.values.length) {
+    if (deferImages) ctx.state.pirtenGoodImages = pending
+    else restoreImages(body, pending, true)
+  }
   writeLog(ctx, model, imageCount, imageCount ? 'replaced' : 'no-images')
   // Without an edit, Magpie can reuse the original request bytes.
   if (changed) return body
 }
 
-function apply(body, ctx, model, turn, changed = false) {
+function apply(body, ctx, model, turn, changed = false, deferImages = false) {
   try {
     const text = reminder(turn)
     if (text) addReminder(body, ctx.protocol, text)
-    return filter(body, ctx.protocol, model, ctx, changed || !!text)
+    return filter(body, ctx.protocol, model, ctx, changed || !!text, deferImages)
   } catch {
     writeLog(ctx, model, 0, 'error')
     if (typeof ctx.reject === 'function') return ctx.reject(400, NOTICE)
@@ -372,16 +504,19 @@ export function onRequest(body, ctx) {
   }
   const state = ctx.state || (ctx.state = {})
   state.pirtenGoodDirect = true
-  return apply(body, ctx, model, turn, marked)
+  return apply(body, ctx, model, turn, marked, true)
 }
 
 // A group, alias or fallback may only resolve to pirten at this point.
 export function onProvider(body, ctx) {
+  const pending = ctx.state?.pirtenGoodImages
   if (ctx.provider?.id === 'pirten') {
     const model = ctx.model || body.model || ctx.provider.model
     // Magpie does not permit rejection once routing has selected a provider.
     // Each attempt starts with the onRequest body; never append its notice twice.
     const turn = ctx.state?.pirtenGoodDirect ? 0 : historyTurn(body, ctx.protocol)
-    return apply(body, ctx, model, turn)
+    const out = apply(body, ctx, model, turn)
+    return restoreImages(out || body, pending, true) ? out || body : out
   }
+  if (restoreImages(body, pending, false)) return body
 }

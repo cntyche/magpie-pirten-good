@@ -1,8 +1,18 @@
 # pirten good
 
-Magpie 网关插件。为 `pirten` 的所有模型限制单个会话的请求轮数，提醒模型交接，在发送前脱敏凭据样式文本，并把每张图片替换为下面这段话：
+Magpie 网关插件。为 `pirten` 的所有模型限制单个会话的请求轮数，提醒模型交接，在发送前脱敏凭据样式文本，并处理请求中的图片。默认将图片替换为如下提示。
 
 > 该模型接口不支持图片，请不要读取图片，若必要，请指派子代理（其他提供商/VLM）为你读图并只接收子代理的回复报告。
+
+## 图片 Base64 转换
+
+1. 安装 v2.2.7 后，在 Magpie 左侧「插件」分组打开「Pirten 图片设置」。
+2. 在「图片处理方式」下拉菜单选择「替换为提示（默认）」或「转换为 Base64 文本」，点击「保存设置」。新的请求立即使用保存后的设置。
+3. 转换模式将请求中已有的图片字节以 `[图片 Base64 image/png …]` 这样的纯文本发送给 Pirten。只有远程链接、文件 ID 或无效数据时，会显示无法转换的原因。
+
+Magpie「插件 → 已安装 → pirten good → 选项」仍可查看和修改同一组配置。`imageMode` 的两个值为 `replace` 和 `base64Text`。
+
+Base64 可还原为完整图片，会占用文本上下文。历史中仍包含图片时，也会随请求处理。直连 Pirten 时，插件在 Magpie 处理图片前取出原始字节，因此开启严格图片脱敏后，图片中的敏感内容仍可能随原始字节发送。请仅对允许上传的图片开启。经路由组转发时，转换取决于路由阶段可用的图片数据，Magpie 的图片预处理可能已修改或拦截图片。本地模拟上游已验证字节可还原。真实 Pirten 接口是否接受长 Base64 文本、模型能否理解其中的图像内容尚未验证。
 
 ## 90 轮工作，5 轮交接
 
@@ -55,12 +65,12 @@ Magpie 可能再次匹配先前被标为密钥的文本，例如 JSONC 代码围
 
 ## 安装和更新
 
-1. 在网关所在的机器上安装支持异步请求钩子与中间件的 Magpie，实测版本 0.1.7747。首次加载异步钩子时，Magpie 会按需下载 Bun。安装无需另装 Node.js、npm 或 Git。
-2. 下载 [main 分支的完整 ZIP](https://github.com/cntyche/magpie-pirten-no-images/archive/refs/heads/main.zip) 并解压，进入含 `package.json` 的目录。需要已发布的特定版本时，可从 [Releases](https://github.com/cntyche/magpie-pirten-no-images/releases) 下载对应安装包。插件和独立脱敏规则应取自同一版本。
+1. 在网关所在的机器上安装支持异步请求钩子、中间件与插件页面的 Magpie。v2.2.7 在 Magpie 0.1.7973 上通过测试。首次加载异步钩子时，Magpie 会按需下载 Bun。安装无需另装 Node.js、npm 或 Git。
+2. 从 [GitHub Releases](https://github.com/cntyche/magpie-pirten-good/releases) 下载所需版本的安装包，或下载 [main 分支的完整 ZIP](https://github.com/cntyche/magpie-pirten-good/archive/refs/heads/main.zip)。解压后进入含 `package.json` 的目录，插件和独立脱敏规则应取自同一版本。
 3. **Windows**：双击 `install.cmd`。**macOS / Linux**：在解压后的目录里运行 `sh install.sh`。自定义安装位置可设置 `MAGPIE_BIN` 指向 Magpie 命令行程序（Windows 优先选 `magpie.com`）。
 4. 在 Magpie「插件 → 已安装」或 `magpie plugin list` 确认 `pirten good`（命令行路径末尾为 `pirten-good`）处于 `on`，同时列出 `async gateway hook  onRequest` 和 `gateway middleware  onRequest, onProvider`。
 
-脚本通过 `magpie data` 找到配置目录，复制 `package.json`、`pirten-good.hooks.mjs`、`pirten-good.middleware.mjs` 和 `turns.mjs` 到 `local-plugins/pirten-good/`，注册整个目录。更新时再次运行安装脚本。旧版默认路径 `local-plugins/pirten-no-images.middleware.mjs` 会停用并保留；如果以前手动注册了其他路径的副本，请在 Magpie 中停用它。
+脚本通过 `magpie data` 找到配置目录，将插件及 `settings/` 页面复制到 `local-plugins/pirten-good/`，并注册整个目录。更新时再次运行安装脚本。旧版默认路径 `local-plugins/pirten-no-images.middleware.mjs` 会停用并保留。如果以前手动注册了其他路径的副本，请在 Magpie 中停用它。
 
 手动安装也请用 `magpie plugin add "<插件目录的绝对路径>"` 注册整个目录，并保留目录。单独注册一个 `.mjs` 文件无法完整加载插件。
 
@@ -68,14 +78,16 @@ Magpie 可能再次匹配先前被标为密钥的文本，例如 JSONC 代码围
 
 每台电脑上 Magpie 的目标提供商 **ID** 应为 `pirten`，例如 `pirten/gpt-6.3-astra`。路由由 Magpie 决定，插件不依赖特定模型版本、客户端、端口或上游地址。提示中的 `suoxie/GPT-6 Luna` 是固定文字；若需要委派，须在客户端另行配置可用的 `suoxie/gpt-6-luna`。
 
-- `onRequest` 提前处理显式请求 `pirten/…`，避免图片触发 Magpie 的识图或脱敏预处理。这类请求之后若被重试到备用提供商，备用端收到的也是替换后的文字。
-- `onProvider` 按实际提供商 ID 匹配路由组、别名及回退到 `pirten` 的请求。路由组的替换只影响该次尝试。单独发往 `suoxie` 等其他提供商的请求保持原样。
+- `onRequest` 提前处理显式请求 `pirten/…` 的图片。`base64Text` 模式下，图片字节临时保存在该请求的内存里，选中 Pirten 后才填入请求文本。若重试到备用提供商，备用端仍收到默认图片提示。
+- `onProvider` 按实际提供商 ID 匹配路由组、别名及回退到 `pirten` 的请求。路由组的转换只影响该次尝试。单独发往 `suoxie` 等其他提供商的请求保持原样。
 - 覆盖 Chat Completions、Responses、Anthropic Messages 和 Gemini 的图片内容块、历史图片、工具结果及常见的 Base64 图片数据 URI。普通文字中的文件路径和网页链接会保留。仅接受截图的 Responses 电脑操作，其调用与截图结果会一起替换成一条文字消息。
 - 凭据脱敏扫描四种协议请求体中的字符串（消息、工具结果、工具调用参数、工具定义等）；`thinking`、`redacted_thinking`、带 `thought`/`thoughtSignature` 的 Gemini 块以及 `encrypted_content` 等签名或加密字段保持原样。
 - 插件在本机网关处理请求，不改会话存档、不阻止本地工具打开文件、不调用其他模型，也不记录图片或对话正文。子代理是否运行由客户端和模型决定；需要时可选 `suoxie/gpt-6-luna`，并提供它能访问的图片路径。
-- Magpie 自带日志中，每个目标请求只记录一次 `timestamp`、`model`、`imageCount` 和 `result`。`result` 为 `replaced`、`no-images`、`error` 或 `limit-reached`。达到上限时直接拒绝，未扫描图片，`imageCount` 记为 0。日志由 Magpie 捕获和限流，不含会话 ID、图片或对话正文。
+- 插件通过 Magpie 日志为每个目标请求记录一次 `timestamp`、`model`、`imageCount` 和 `result`。`result` 为 `replaced`、`no-images`、`error` 或 `limit-reached`。两种图片模式均记录 `replaced`。达到上限时直接拒绝，未扫描图片，`imageCount` 记为 0。插件日志由 Magpie 捕获和限流，不含会话 ID、图片或对话正文。
 - 仅覆盖经过此 Magpie 实例中间件的会话请求。直连上游、Magpie 自行发起的内部请求，以及藏在任意工具参数或普通文本中无法识别的二进制数据不在覆盖范围。按 [Magpie 插件文档](https://usemagpie.ai/docs/plugins)，中间件未加载、超时或异常时，网关可能放行原请求。
 
 ## 开发测试（可选）
 
-用 Node.js 20+ 执行 `npm test` 验证图片替换、凭据脱敏、日志、协议和交接边界。`masking.test.mjs` 使用 JavaScript 和 RE2 的共同语法，检查规则数量、字节长度、值捕获和插件处理后的重复命中。修改规则时还应在 RE2 引擎中确认编译和匹配结果。用 Bun 执行 `bun sessions.bun.mjs` 在独立临时目录验证 SQLite 计数、并发、会话隔离和历史压缩。测试均使用模拟数据，不需要令牌或真实模型。
+用 Node.js 20+ 执行 `npm test` 验证图片替换与 Base64 转换、凭据脱敏、日志、协议和交接边界。`masking.test.mjs` 使用 JavaScript 和 RE2 的共同语法，检查规则数量、字节长度、值捕获和插件处理后的重复命中。修改规则时还应在 RE2 引擎中确认编译和匹配结果。用 Bun 执行 `bun sessions.bun.mjs` 在独立临时目录验证 SQLite 计数、并发、会话隔离和历史压缩。
+
+执行 `node magpie.integration.mjs` 和 `node magpie.integration.mjs --responses`，可用隔离网关和本地模拟上游验证两种 API。可以通过 `MAGPIE_BIN` 指定 Magpie，通过 `MAGPIE_TEST_BUN` 指定 Magpie 已下载的 Bun。测试均使用模拟数据，无需真实令牌或模型。
