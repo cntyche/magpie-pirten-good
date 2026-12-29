@@ -106,6 +106,63 @@ test('四字符围栏、CRLF、行内示例和不完整工具输出', () => {
   assert.equal(response.content, ['说明', '  [已省略含认证配置的示例]', 'Use [已省略含认证配置的示例] or `--help`.', '```json', `token=${mask}`, '保留后文'].join('\r\n'))
 })
 
+test('OpenCode 读文件回归：带行号的动态认证头仅在工具结果中省略', () => {
+  const line = "13:     reply = client.get(url, headers={'Authorization':'Bearer '+os.environ['DEMO_ACCESS'].strip()})"
+  const raw = ['Read file check.py', '12: def fetch():', line, '14:     return reply.status_code'].join('\r\n')
+  const expected = raw.replace(line, '13:     [已省略含认证配置的示例]')
+  const body = { model: 'pirten/example', input: [
+    { type: 'function_call', call_id: 'demo', name: 'read', arguments: '{"path":"check.py"}' },
+    { type: 'function_call_output', call_id: 'demo', output: [{ type: 'input_text', text: raw }] },
+    { role: 'user', content: raw },
+  ] }
+  const ctx = { protocol: 'responses', state: {}, provider: { id: 'pirten' } }
+  assert.equal(onRequest(body, ctx).input[1].output[0].text, expected)
+  assert.equal(body.input[0].arguments, '{"path":"check.py"}')
+  assert.equal(body.input[1].call_id, 'demo')
+  assert.equal(body.input[2].content, sanitizeSecrets(raw))
+  assert.equal(onProvider(body, ctx), undefined)
+  assert.equal(body.input[1].output[0].text, expected)
+})
+
+test('路由后仅处理发给 pirten 的动态认证代码，保持行号、正常文本和 JSON', () => {
+  const raw = [
+    "4| const h = { 'Proxy-Authorization': 'Basic ' + mock() };",
+    '5| headers["Authorization"] = "Bearer " + env.MOCK_VALUE;',
+    "6| h['authorization'] = f'Bearer {mock()}'",
+    "7| headers: { Authorization: 'status', 'Authorization': 'Bearer ' + mock() }",
+    '8| Authorization options: read only',
+    '9| Authorization: status',
+    '10| const headers = { Accept: "text/plain" };',
+  ].join('\n')
+  const json = '{"Authorization":"Bearer MOCKVALUE","ok":true}'
+  const body = { model: 'group/demo', messages: [
+    { role: 'tool', content: raw }, { role: 'tool', content: json },
+  ] }
+  const ctx = { protocol: 'chat', state: {}, provider: { id: 'pirten' } }
+  const untouched = structuredClone(body)
+  assert.equal(onRequest(body, ctx), undefined)
+  assert.equal(onProvider(body, { ...ctx, provider: { id: 'suoxie' } }), undefined)
+  assert.deepEqual(body, untouched)
+  assert.equal(onProvider(body, ctx), body)
+  const lines = body.messages[0].content.split('\n')
+  assert.deepEqual(lines.slice(0, 4), [4, 5, 6, 7].map(n => n + '| [已省略含认证配置的示例]'))
+  assert.deepEqual(lines.slice(4), raw.split('\n').slice(4))
+  assert.deepEqual(JSON.parse(body.messages[1].content), { Authorization: 'Bearer [已脱敏]', ok: true })
+  assert.equal(onProvider(body, ctx), undefined)
+})
+
+test('围栏识别跨行动态认证头，截断围栏保留未涉凭据的行', () => {
+  const result = [
+    'Example', '~~~python', 'headers = {', '  "Authorization":', '  "Bearer " + mock()', '}', '~~~',
+    'Truncated', '~~~python', 'before()', 'headers["Authorization"] = "Bearer " + mock()', 'after()',
+  ].join('\n')
+  const body = { model: 'pirten/example', input: [{ type: 'function_call_output', call_id: '1', output: result }] }
+  assert.equal(onRequest(body, { protocol: 'responses' }).input[0].output, [
+    'Example', '[已省略含认证配置的示例]', 'Truncated', '~~~python', 'before()',
+    '[已省略含认证配置的示例]', 'after()',
+  ].join('\n'))
+})
+
 test('段落、代码围栏、比较表达式和普通变量不会被当成凭据', () => {
   for (const nl of ['\n', '\r\n']) {
     for (const field of ['credential:', '"api_key": ', 'password =', 'token:', 'client_secret:', 'Authorization:']) {

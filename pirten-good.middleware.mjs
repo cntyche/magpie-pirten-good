@@ -74,21 +74,41 @@ export function sanitizeSecrets(text) {
 // Kept for callers of the previous exported name.
 export const sanitizeAuthHeaders = sanitizeSecrets
 
-// A documentation example can still contain a complete credential assignment
-// or header after masking its value. Omit the example in tool output only.
+// A tool result can still carry a credential example after masking its value.
+// Recognize the explicit header even when the scheme is a separate source-code
+// string, with the credential supplied by concatenation or interpolation.
 // Non-global copies keep detection independent of replace() and lastIndex.
 const EXAMPLE_FIELD = new RegExp(SECRET_FIELD.source, 'i')
 const EXAMPLE_AUTH = new RegExp(AUTH_HEADER.source, 'i')
 const EXAMPLE_REF = new RegExp('^(?:' + ENV_REF.source + ')$', 'i')
+const HEADER_NAME = /\bauthorization\b/i
+const HEADER_ASSIGNMENT = /\b(?:Proxy-)?Authorization\b["'`]?[ \t]*(?:\][ \t]*)?[:=]\s*/gi
+const HEADER_SCHEME = /^(?:[ 	]*(?:[("'`]|[frbu]{1,2}(?=["'])))*[ 	]*(?:Bearer|Basic|Token|Digest|Negotiate|ApiKey|AWS4-HMAC-SHA256)\b/i
 const OMITTED = '[已省略含认证配置的示例]'
 
+function headerExample(code) {
+  // A field name in prose is harmless. Require an assignment and a scheme.
+  // Check every assignment on a line, including multiple entries in a map.
+  if (!HEADER_NAME.test(code)) return false
+  for (const match of code.matchAll(HEADER_ASSIGNMENT)) {
+    if (HEADER_SCHEME.test(code.slice(match.index + match[0].length))) return true
+  }
+  return false
+}
+
 function credentialExample(code) {
-  return EXAMPLE_FIELD.test(code) || EXAMPLE_AUTH.test(code) || /-----BEGIN [A-Z0-9 ]*PRIVATE KEY/.test(code)
+  return EXAMPLE_FIELD.test(code) || EXAMPLE_AUTH.test(code) || headerExample(code) || /-----BEGIN [A-Z0-9 ]*PRIVATE KEY/.test(code)
+}
+
+function omitSourceLine(line) {
+  const prefix = /^[ \t]*(?:\d+[:|][ \t]*)?/.exec(line)[0]
+  return prefix + OMITTED + (line.endsWith('\r') ? '\r' : '')
 }
 
 function toolDocument(text) {
-  if ((!text.includes('`') && !text.includes('~~~')) || !SECRET_HINT.test(text)) return text
-  // Keep serialized JSON intact. Only Markdown prose has inline examples.
+  if (!SECRET_HINT.test(text)) return text
+  if (!HEADER_NAME.test(text) && !text.includes('`') && !text.includes('~~~')) return text
+  // Keep compact serialized JSON intact. Its values still get scrubbed below.
   if (/^\s*[\[{]/.test(text) && !text.includes('\n')) {
     try { JSON.parse(text); return text } catch { /* ordinary Markdown */ }
   }
@@ -98,6 +118,11 @@ function toolDocument(text) {
   let fence = ''
   let changed = false
   const result = []
+  function addSourceLine(line) {
+    const out = headerExample(line) ? omitSourceLine(line) : line
+    if (out !== line) changed = true
+    result.push(out)
+  }
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const marker = /^([ \t]*)(`{3,}|~{3,})([^\r\n]*)\r?$/.exec(line)
@@ -122,12 +147,12 @@ function toolDocument(text) {
         return credentialExample(code) ? OMITTED : full
       })
       if (out !== line) changed = true
-      result.push(out)
+      addSourceLine(out)
     }
   }
-  // Never discard the rest of a truncated tool result. The normal credential
-  // sanitizer below still handles its values.
-  if (opening !== -1) for (let j = opening; j < lines.length; j++) result.push(lines[j])
+  // A truncated fence has no reliable closing boundary. Keep its structure and
+  // handle explicit headers line by line, just like an unformatted read result.
+  if (opening !== -1) for (let j = opening; j < lines.length; j++) addSourceLine(lines[j])
   if (!changed) return text
   // Older rules captured the Markdown opener as a known API key. Use the
   // equivalent spaced info string so Magpie keeps the remaining blocks intact.

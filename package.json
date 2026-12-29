@@ -1,6 +1,6 @@
 {
   "name": "pirten-good",
-  "version": "2.2.4",
+  "version": "2.2.5",
   "private": true,
   "type": "module",
   "description": "pirten good: Magpie session limits, handoff reminders, image filtering and full credential sanitization for pirten.",

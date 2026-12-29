@@ -126,7 +126,7 @@ test('Chat：独立 images 字段的内容不会随历史重发', () => {
 
 test('网络搜索等文本里的示例 Authorization 头替换为占位符，第二次处理不变', () => {
   const snippet = '## API 文档\n-H"Authorization: Bearer sk-••••"\\\ncurl -H "Authorization: Bearer ${API_KEY}" https://example.invalid/'
-  const expected = '## API 文档\n-H"Authorization: Bearer [已脱敏]"\\\ncurl -H "Authorization: Bearer [已脱敏]" https://example.invalid/'
+  const expected = '## API 文档\n[已省略含认证配置的示例]\n[已省略含认证配置的示例]'
   const body = { model, messages: [
     { role: 'user', content: '查一下这个接口的文档' },
     { role: 'assistant', content: null, tool_calls: [{ id: 'w1', type: 'function', function: { name: 'websearch', arguments: '{"query":"curl"}' } }] },
@@ -176,12 +176,13 @@ test('认证头覆盖引号、大小写、认证方案和变量形式；真实�
 test('四种协议都替换认证头，签名和加密推理块原样保留', () => {
   const snippet = 'Authorization: Bearer sk-••••'
   const replaced = 'Authorization: Bearer [已脱敏]'
+  const omitted = '[已省略含认证配置的示例]'
   const responses = { model, input: [
     { type: 'function_call_output', call_id: '1', output: `输出：${snippet}` },
     { type: 'reasoning', encrypted_content: `加密：${snippet}`, summary: [{ type: 'summary_text', text: `摘要：${snippet}` }] },
   ] }
   const outResponses = onRequest(responses, ctx('responses'))
-  assert.equal(outResponses.input[0].output, `输出：${replaced}`)
+  assert.equal(outResponses.input[0].output, omitted)
   assert.equal(outResponses.input[1].encrypted_content, `加密：${snippet}`)
   assert.equal(outResponses.input[1].summary[0].text, `摘要：${replaced}`)
 
@@ -192,14 +193,14 @@ test('四种协议都替换认证头，签名和加密推理块原样保留', ()
   const outAnthropic = onRequest(anthropic, ctx('anthropic'))
   assert.equal(outAnthropic.messages[0].content[1].thinking, `推理：${snippet}`)
   assert.equal(outAnthropic.messages[0].content[1].signature, `sig-${snippet}`)
-  assert.equal(outAnthropic.messages[1].content[0].content, `文档：${replaced}`)
+  assert.equal(outAnthropic.messages[1].content[0].content, omitted)
 
   const gemini = { model, contents: [{ role: 'user', parts: [
     { functionResponse: { name: 'websearch', response: { result: `文档：${snippet}` } } },
     { text: `思考：${snippet}`, thought: true, thoughtSignature: 'sig' },
   ] }] }
   const outGemini = onRequest(gemini, ctx('gemini'))
-  assert.equal(outGemini.contents[0].parts[0].functionResponse.response.result, `文档：${replaced}`)
+  assert.equal(outGemini.contents[0].parts[0].functionResponse.response.result, omitted)
   assert.equal(outGemini.contents[0].parts[1].text, `思考：${snippet}`)
   assert.equal(outGemini.contents[0].parts[1].thoughtSignature, 'sig')
 })
@@ -281,7 +282,8 @@ test('被拦截历史回归：配置密钥、文档认证头、测试夹具清�
   assert.equal(/eyJ[A-Za-z0-9_-]{6,}\./.test(content), false)
   assert.equal(/ghp_[A-Za-z0-9]{8,}/.test(content), false)
   assert.equal(content.includes('"baseURL": "http://127.0.0.1:3425/v1"'), true)
-  assert.equal(content.includes('Authorization: Bearer [已脱敏]'), true)
+  assert.doesNotMatch(content, /Authorization|Bearer/)
+  assert.equal(content.split('[已省略含认证配置的示例]').length - 1, 3)
   assert.equal(content.includes('"apiKey": "[已脱敏]"'), true)
 })
 
